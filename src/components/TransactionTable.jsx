@@ -9,6 +9,7 @@ function formatDate(date) {
 function TransactionTable({
   transactions,
   onEdit,
+  onRepeat,
   onDelete,
   onViewReceipt,
   onExport,
@@ -94,6 +95,9 @@ function TransactionTable({
 
                 <td data-label="Thao tác">
                   <div className="table-actions">
+                    <button type="button" className="edit-button" onClick={() => onRepeat(transaction)}>
+                      Ghi lại hôm nay
+                    </button>
                     {transaction.receipt_path && (
                       <button
                         className="receipt-button"
