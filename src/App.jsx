@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import JournalOverview from "./components/JournalOverview";
 import toast, { Toaster } from "react-hot-toast";
@@ -92,7 +92,7 @@ async function removeReceipt(path) {
   }
 }
 
-async function exportTransactionsToExcel(transactionsToExport) {
+async function exportTransactionsToExcel(transactionsToExport, sessionSignal) {
   const { default: ExcelJS } = await import("exceljs");
   const workbook = new ExcelJS.Workbook();
   const worksheet = workbook.addWorksheet("Giao dịch", {
@@ -223,6 +223,7 @@ async function exportTransactionsToExcel(transactionsToExport) {
   }
 
   const buffer = await workbook.xlsx.writeBuffer();
+  if (sessionSignal.aborted) return;
   const blob = new Blob([buffer], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });
@@ -240,10 +241,69 @@ async function exportTransactionsToExcel(transactionsToExport) {
 
 
 function App() {
-  const [session, setSession] = useState(null);
-const [isAuthLoading, setIsAuthLoading] = useState(true);
-const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
+  const [account, setAccount] = useState(null);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+    let ownerId;
+    let generation = 0;
+    let controller;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      const user = session?.user ?? null;
+      if (!controller || ownerId !== user?.id) {
+        controller?.abort();
+        controller = new AbortController();
+        ownerId = user?.id;
+        generation += 1;
+        toast.remove();
+        setIsPasswordRecovery(false);
+      }
+      const initialRecovery = event === "INITIAL_SESSION" && (
+        window.location.hash.includes("type=recovery") ||
+        new URLSearchParams(window.location.search).get("type") === "recovery"
+      );
+      if (user && (initialRecovery || event === "PASSWORD_RECOVERY")) setIsPasswordRecovery(true);
+      setAccount({ user, signal: controller.signal, generation });
+    });
+    return () => {
+      active = false;
+      controller?.abort();
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  if (!account) {
+    return (
+      <main className="loading-screen">
+        <div className="loading-card">
+          <Brand compact subtitle="" />
+          <p>Đang tải MoneyFlow...</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (isPasswordRecovery) {
+    return (
+      <AuthPage
+        recoveryMode
+        onRecoveryComplete={() => setIsPasswordRecovery(false)}
+      />
+    );
+  }
+
+  if (!account.user) {
+    return <AuthPage />;
+  }
+
+  return <Dashboard key={account.generation} user={account.user} sessionSignal={account.signal} />;
+}
+
+function Dashboard({ user, sessionSignal }) {
+  const userId = user.id;
+  const monthVersion = useRef(0);
  const [transactions, setTransactions] = useState([]);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [formMode, setFormMode] = useState("manual");
@@ -256,8 +316,8 @@ const [categoryFilter, setCategoryFilter] = useState("all");
 const [startDateFilter, setStartDateFilter] = useState("");
 const [endDateFilter, setEndDateFilter] = useState("");
 const [isExporting, setIsExporting] = useState(false);
-const [isTransactionsLoading, setIsTransactionsLoading] = useState(false);
-const [isBudgetLoading, setIsBudgetLoading] = useState(false);
+const [isTransactionsLoading, setIsTransactionsLoading] = useState(true);
+const [isBudgetLoading, setIsBudgetLoading] = useState(true);
 
 const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthKey);
 const [monthlyBudgetLimit, setMonthlyBudgetLimit] = useState(0);
@@ -272,161 +332,55 @@ function handleSidebarNavigate(sectionId) {
   window.scrollTo(0, 0);
 }
 
-const fetchTransactions = async () => {
-  setIsTransactionsLoading(true);
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    setTransactions([]);
-    setIsTransactionsLoading(false);
-    return;
-  }
-
-  const { data, error } = await supabase
-    .from("transactions")
-    .select("*")
-    .eq("user_id", user.id)
-    .order("transaction_date", { ascending: false });
-
-  if (error) {
-    console.error("Lỗi lấy giao dịch:", error);
-    toast.error("Lỗi kết nối máy chủ, không thể tải giao dịch.");
-    setIsTransactionsLoading(false);
-    return;
-  }
-
-  const mappedTransactions = (data || []).map((item) => ({
-    ...item,
-    date: item.transaction_date,
-  }));
-
-  setTransactions(mappedTransactions);
-  setIsTransactionsLoading(false);
-};
-
-const fetchMonthlyBudget = async (monthKey) => {
-  setIsBudgetLoading(true);
-  if (!monthKey) {
-    setMonthlyBudgetLimit(0);
-    setBudgetInput("");
-    setIsBudgetLoading(false);
-    return;
-  }
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    setIsBudgetLoading(false);
-    return;
-  }
-
-  const { data, error } = await supabase
-    .from("monthly_budgets")
-    .select("*")
-    .eq("user_id", user.id)
-    .eq("month_key", monthKey)
-    .maybeSingle();
-
-  if (error) {
-    console.error("Lỗi lấy ngân sách tháng:", error);
-    toast.error("Không thể tải ngân sách tháng.");
-    setIsBudgetLoading(false);
-    return;
-  }
-
-  if (!data) {
-    setMonthlyBudgetLimit(0);
-    setBudgetInput("");
-    setIsBudgetLoading(false);
-    return;
-  }
-
-  setMonthlyBudgetLimit(Number(data.amount));
-  setBudgetInput(String(Number(data.amount)));
-  setIsBudgetLoading(false);
-};
-
 useEffect(() => {
-  if (session && selectedMonth) {
-    // Budget is loaded from Supabase after the selected month changes.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchMonthlyBudget(selectedMonth);
+  const controller = new AbortController();
+  async function loadTransactions() {
+    const { data, error } = await supabase.from("transactions").select("*")
+      .eq("user_id", userId).order("transaction_date", { ascending: false })
+      .abortSignal(controller.signal);
+    if (controller.signal.aborted || sessionSignal.aborted) return;
+    if (error) toast.error("Lỗi kết nối máy chủ, không thể tải giao dịch.");
+    else setTransactions(data.map(item => ({ ...item, date: item.transaction_date })));
+    setIsTransactionsLoading(false);
   }
-}, [session, selectedMonth]);
-
-useEffect(() => {
   async function checkInitialBudget() {
-    if (!session?.user?.id) return;
-
-    const { data, error } = await supabase
-      .from("monthly_budgets")
-      .select("id")
-      .eq("user_id", session.user.id)
-      .limit(1);
-
-    if (error) {
-      console.error("Lỗi kiểm tra ngân sách ban đầu:", error);
-      return;
-    }
-
-    setIsBudgetSetupRequired((data || []).length === 0);
+    const { data, error } = await supabase.from("monthly_budgets").select("id")
+      .eq("user_id", userId).limit(1).abortSignal(controller.signal);
+    if (controller.signal.aborted || sessionSignal.aborted || error) return;
+    setIsBudgetSetupRequired(data.length === 0);
   }
-
+  loadTransactions();
   checkInitialBudget();
-}, [session]);
+  return () => controller.abort();
+}, [userId, sessionSignal]);
+
+function changeMonth(month) {
+  if (month === selectedMonth) return;
+  monthVersion.current += 1;
+  setMonthlyBudgetLimit(0);
+  setBudgetInput("");
+  setIsBudgetLoading(true);
+  setSelectedMonth(month);
+}
 
 useEffect(() => {
-  async function loadSession() {
-    const {
-      data: { session: currentSession },
-    } = await supabase.auth.getSession();
-
-    setIsTransactionsLoading(Boolean(currentSession));
-    setIsBudgetLoading(Boolean(currentSession));
-    setSession(currentSession);
-    setIsPasswordRecovery(
-      Boolean(
-        currentSession &&
-          (window.location.hash.includes("type=recovery") ||
-            new URLSearchParams(window.location.search).get("type") ===
-              "recovery")
-      )
-    );
-    setIsAuthLoading(false);
-  }
-
-  loadSession();
-
-  const {
-    data: { subscription },
-  } = supabase.auth.onAuthStateChange((event, currentSession) => {
-    setIsTransactionsLoading(Boolean(currentSession));
-    setIsBudgetLoading(Boolean(currentSession));
-    setSession(currentSession);
-    if (event === "PASSWORD_RECOVERY") {
-      setIsPasswordRecovery(true);
+  const controller = new AbortController();
+  const version = monthVersion.current;
+  async function loadBudget() {
+    const { data, error } = await supabase.from("monthly_budgets").select("*")
+      .eq("user_id", userId).eq("month_key", selectedMonth)
+      .abortSignal(controller.signal).maybeSingle();
+    if (sessionSignal.aborted || controller.signal.aborted || version !== monthVersion.current) return;
+    if (error) toast.error("Không thể tải ngân sách tháng.");
+    else {
+      setMonthlyBudgetLimit(Number(data?.amount ?? 0));
+      setBudgetInput(data ? String(Number(data.amount)) : "");
     }
-    setIsAuthLoading(false);
-  });
-
-  return () => {
-    subscription.unsubscribe();
-  };
-}, []);
-
-useEffect(() => {
-  if (session) {
-    // Transaction state is populated asynchronously from Supabase.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchTransactions();
-  } else {
-    setTransactions([]);
+    setIsBudgetLoading(false);
   }
-}, [session]);
+  loadBudget();
+  return () => controller.abort();
+}, [selectedMonth, userId, sessionSignal]);
 
 async function handleLogout() {
   const confirmed = window.confirm(
@@ -592,14 +546,8 @@ function closeForm() {
 async function handleSaveTransaction(transaction) {
   const wasEditing = Boolean(editingTransaction);
   const expenseBeforeSave = selectedMonthExpense;
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    toast.error("Bạn cần đăng nhập trước khi lưu giao dịch.");
-    return false;
-  }
+  const version = monthVersion.current;
+  if (sessionSignal.aborted) return false;
 
   if (!isValidTransaction(transaction)) {
     toast.error("Dữ liệu giao dịch không hợp lệ. Vui lòng kiểm tra lại.");
@@ -623,7 +571,7 @@ async function handleSaveTransaction(transaction) {
         );
       } catch (uploadError) {
         console.error("Lỗi tải ảnh hóa đơn:", uploadError);
-        toast.error(`Tải ảnh hóa đơn thất bại: ${uploadError.message}`);
+        if (!sessionSignal.aborted) toast.error(`Tải ảnh hóa đơn thất bại: ${uploadError.message}`);
         return false;
       }
     }
@@ -657,7 +605,7 @@ async function handleSaveTransaction(transaction) {
     if (error) {
       await removeReceipt(uploadedReceiptPath);
       console.error("Lỗi cập nhật giao dịch:", error);
-      toast.error("Lỗi kết nối máy chủ, không thể cập nhật giao dịch.");
+      if (!sessionSignal.aborted) toast.error("Lỗi kết nối máy chủ, không thể cập nhật giao dịch.");
       return false;
     }
 
@@ -704,7 +652,7 @@ async function handleSaveTransaction(transaction) {
 
     if (error) {
       console.error("Lỗi thêm giao dịch:", error);
-      toast.error("Lỗi kết nối máy chủ, không thể thêm giao dịch.");
+      if (!sessionSignal.aborted) toast.error("Lỗi kết nối máy chủ, không thể thêm giao dịch.");
       return false;
     }
 
@@ -742,7 +690,7 @@ async function handleSaveTransaction(transaction) {
           .eq("id", data.id)
           .eq("user_id", user.id);
         console.error("Lỗi lưu ảnh hóa đơn:", receiptError);
-        toast.error(`Lưu ảnh hóa đơn thất bại: ${receiptError.message}`);
+        if (!sessionSignal.aborted) toast.error(`Lưu ảnh hóa đơn thất bại: ${receiptError.message}`);
         return false;
       }
     }
@@ -758,6 +706,7 @@ async function handleSaveTransaction(transaction) {
     ]);
   }
 
+  if (sessionSignal.aborted) return false;
   let expenseAfterSave = expenseBeforeSave;
 
   if (
@@ -779,7 +728,7 @@ async function handleSaveTransaction(transaction) {
   );
 
   if (
-    monthlyBudgetLimit > 0 &&
+    version === monthVersion.current && monthlyBudgetLimit > 0 &&
     expenseBeforeSave < monthlyBudgetLimit &&
     expenseAfterSave >= monthlyBudgetLimit
   ) {
@@ -807,14 +756,7 @@ async function handleDeleteTransaction(id) {
     return;
   }
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    toast.error("Bạn cần đăng nhập trước khi xóa giao dịch.");
-    return;
-  }
+  if (sessionSignal.aborted) return;
 
   const transactionToDelete = transactions.find(
     (transaction) => transaction.id === id
@@ -828,7 +770,7 @@ async function handleDeleteTransaction(id) {
 
   if (error) {
     console.error("Lỗi xóa giao dịch:", error.message);
-    toast.error("Lỗi kết nối máy chủ, không thể xóa giao dịch.");
+    if (!sessionSignal.aborted) toast.error("Lỗi kết nối máy chủ, không thể xóa giao dịch.");
     return;
   }
 
@@ -839,6 +781,7 @@ async function handleDeleteTransaction(id) {
       (transaction) => transaction.id !== id
     )
   );
+  if (sessionSignal.aborted) return;
   toast.success("Đã xóa giao dịch khỏi đám mây.");
 }
 
@@ -847,6 +790,7 @@ async function handleViewReceipt(path) {
     .from(RECEIPTS_BUCKET)
     .createSignedUrl(path, 60);
 
+  if (sessionSignal.aborted) return;
   if (error) {
     console.error("Lỗi mở ảnh hóa đơn:", error);
     toast.error("Không thể mở ảnh hóa đơn. Vui lòng thử lại.");
@@ -876,16 +820,18 @@ async function handleExportTransactions() {
   setIsExporting(true);
 
   try {
-    await exportTransactionsToExcel(filteredTransactions);
+    await exportTransactionsToExcel(filteredTransactions, sessionSignal);
   } catch (error) {
     console.error("Lỗi xuất Excel:", error);
-    toast.error("Không thể xuất file Excel. Vui lòng thử lại.");
+    if (!sessionSignal.aborted) toast.error("Không thể xuất file Excel. Vui lòng thử lại.");
   } finally {
     setIsExporting(false);
   }
 }
 
 async function handleSaveBudget() {
+  const version = monthVersion.current;
+  if (isBudgetLoading || sessionSignal.aborted) return;
   const budgetAmount = parseCurrencyInput(budgetInput);
 
   if (!selectedMonth) {
@@ -895,15 +841,6 @@ async function handleSaveBudget() {
 
   if (!budgetAmount || budgetAmount <= 0) {
     toast.error("Ngân sách phải lớn hơn 0.");
-    return;
-  }
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    toast.error("Bạn cần đăng nhập trước khi lưu ngân sách.");
     return;
   }
 
@@ -923,6 +860,7 @@ async function handleSaveBudget() {
     .select()
     .single();
 
+  if (sessionSignal.aborted || version !== monthVersion.current) return;
   if (error) {
     console.error("Lỗi lưu ngân sách:", error);
     toast.error("Lỗi kết nối máy chủ, không thể lưu ngân sách.");
@@ -935,30 +873,6 @@ async function handleSaveBudget() {
   toast.success("Đã lưu ngân sách tháng lên đám mây.");
 }
 
-if (isAuthLoading) {
-  return (
-    <main className="loading-screen">
-      <div className="loading-card">
-        <Brand compact subtitle="" />
-        <p>Đang tải MoneyFlow...</p>
-      </div>
-    </main>
-  );
-}
-
-if (isPasswordRecovery) {
-  return (
-    <AuthPage
-      recoveryMode
-      onRecoveryComplete={() => setIsPasswordRecovery(false)}
-    />
-  );
-}
-
-if (!session) {
-  return <AuthPage />;
-}
-
   return (
     <div className="app-layout">
 <Toaster
@@ -966,7 +880,7 @@ if (!session) {
   toastOptions={{ duration: 3500, style: { borderRadius: "12px", maxWidth: "420px" } }}
 />
 <Sidebar
-  userEmail={session.user.email}
+  userEmail={user.email}
   onLogout={handleLogout}
   onNavigate={handleSidebarNavigate}
   activeSection={activeSection}
@@ -976,7 +890,7 @@ if (!session) {
         <header className="journal-head">
           <span className="journal-wordmark"><span aria-hidden="true">▤</span>MoneyFlow</span>
           <button type="button" onClick={handleLogout} aria-label="Đăng xuất" title="Đăng xuất">
-            {(session.user.email || "M")[0].toUpperCase()}
+            {(user.email || "M")[0].toUpperCase()}
           </button>
         </header>
         <div className="journal-toolbar">
@@ -984,7 +898,7 @@ if (!session) {
   className="month-button"
   aria-label="Chọn tháng tổng quan"
   value={selectedMonth}
-  onChange={(event) => setSelectedMonth(event.target.value)}
+  onChange={(event) => changeMonth(event.target.value)}
 >
   {availableMonths.length === 0 ? (
     <option value="">Chưa có dữ liệu</option>
@@ -1078,7 +992,7 @@ if (!session) {
       aria-label="Ngân sách tháng"
 	  />
 
-  <button type="button" onClick={handleSaveBudget}>
+  <button type="button" disabled={isBudgetLoading} onClick={handleSaveBudget}>
     Lưu ngân sách
   </button>
 </div>
@@ -1172,7 +1086,7 @@ if (!session) {
                 placeholder="Ví dụ: 5.000.000"
               />
             </label>
-            <button className="primary-button" type="button" onClick={handleSaveBudget}>
+            <button className="primary-button" type="button" disabled={isBudgetLoading} onClick={handleSaveBudget}>
               Bắt đầu sử dụng MoneyFlow
             </button>
           </section>
