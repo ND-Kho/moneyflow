@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
+import JournalOverview from "./components/JournalOverview";
 import toast, { Toaster } from "react-hot-toast";
 import "./App.css";
 
@@ -244,6 +246,8 @@ const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
 
  const [transactions, setTransactions] = useState([]);
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [formMode, setFormMode] = useState("manual");
+  const [repeatDraft, setRepeatDraft] = useState(null);
   const [editingTransaction, setEditingTransaction] = useState(null);
   
   const [searchTerm, setSearchTerm] = useState("");
@@ -265,14 +269,7 @@ const [activeSection, setActiveSection] = useState("overview");
 function handleSidebarNavigate(sectionId) {
   setActiveSection(sectionId);
 
-  const section = document.getElementById(sectionId);
-
-  if (section) {
-    section.scrollIntoView({
-      behavior: "smooth",
-      block: "start",
-    });
-  }
+  window.scrollTo(0, 0);
 }
 
 const fetchTransactions = async () => {
@@ -571,7 +568,23 @@ const filteredTransactions = useMemo(
   [categoryFilter, dashboardTransactions, searchTerm, typeFilter]
 );
 
+function startTransaction(mode, item = null) {
+  setEditingTransaction(null);
+  setFormMode(mode);
+  setRepeatDraft(item && {
+    type: item.type, title: item.title, category: item.category, amount: String(item.amount),
+  });
+  setIsFormOpen(true);
+}
+
+function startScan() {
+  flushSync(() => startTransaction("scan"));
+  document.getElementById("receipt-file")?.click();
+}
+
 function closeForm() {
+  setFormMode("manual");
+  setRepeatDraft(null);
   setIsFormOpen(false);
   setEditingTransaction(null);
 }
@@ -779,6 +792,8 @@ async function handleSaveTransaction(transaction) {
 }
 
 function handleEditTransaction(transaction) {
+  setFormMode("manual");
+  setRepeatDraft(null);
   setEditingTransaction(transaction);
   setIsFormOpen(true);
 }
@@ -958,13 +973,13 @@ if (!session) {
 />
 
       <main className="main-content">
-        <header className="topbar">
-          <div>
-            <p className="page-label">TỔNG QUAN</p>
-            <h1>Tổng quan tài chính</h1>
-<span>Theo dõi thu nhập, chi tiêu và ngân sách của bạn.</span>          </div>
-          <div className="topbar-actions">
-
+        <header className="journal-head">
+          <span className="journal-wordmark"><span aria-hidden="true">▤</span>MoneyFlow</span>
+          <button type="button" onClick={handleLogout} aria-label="Đăng xuất" title="Đăng xuất">
+            {(session.user.email || "M")[0].toUpperCase()}
+          </button>
+        </header>
+        <div className="journal-toolbar">
 <select
   className="month-button"
   aria-label="Chọn tháng tổng quan"
@@ -982,21 +997,20 @@ if (!session) {
   )}
 </select>
 
-  <button
-    className="primary-button"
-    type="button"
-    onClick={() => {
-      setEditingTransaction(null);
-      setIsFormOpen(true);
-    }}
-  >
-    + Thêm giao dịch
-  </button>
-</div>
-        </header>
-
+          {activeSection !== "overview" && <button type="button" className="primary-button" onClick={() => startTransaction("manual")}>+ Thêm giao dịch</button>}
+        </div>
+        {activeSection === "overview" && (
+          <JournalOverview transactions={selectedMonthTransactions} expense={selectedMonthExpense}
+            limit={monthlyBudgetLimit} percent={selectedMonthBudgetPercent}
+            loading={isTransactionsLoading} budgetLoading={isBudgetLoading}
+            onBudget={() => handleSidebarNavigate("budget")} onScan={startScan}
+            onManual={() => startTransaction("manual")}
+            onRepeat={(item) => startTransaction("repeat", item)}
+            onShowAll={() => handleSidebarNavigate("transactions")} />
+        )}
+        {activeSection === "statistics" && <>
         {isTransactionsLoading ? (
-          <section id="overview" className="summary-grid" aria-label="Đang tải tổng quan">
+          <section className="summary-grid" aria-label="Đang tải tổng quan">
             {Array.from({ length: 3 }, (_, index) => (
               <article className="summary-card summary-skeleton" key={index}>
                 <div className="skeleton-block skeleton-label"></div>
@@ -1005,7 +1019,7 @@ if (!session) {
               </article>
             ))}
           </section>
-        ) : <section id="overview" className="summary-grid">
+        ) : <section className="summary-grid">
           <SummaryCard
   title="Tổng thu nhập"
   value={formatCurrency(totalIncome)}
@@ -1028,9 +1042,10 @@ if (!session) {
 />
         </section>}
 
-        <section className="overview-grid">
           <MonthlyBarChart data={monthlyData} isLoading={isTransactionsLoading} />
-
+          <ExpensePieChart data={expenseCategoryData} />
+        </>}
+        {activeSection === "budget" && (
           <article id="budget" className="panel budget-panel">
             {isBudgetLoading && <div className="budget-loading-overlay" aria-label="Đang tải ngân sách">
               <div className="skeleton-block"></div>
@@ -1095,13 +1110,8 @@ if (!session) {
 </p>}
             </div>
           </article>
-        </section>
-
-        <section id="statistics">
-  <ExpensePieChart data={expenseCategoryData} />
-</section>
-
-<section id="transactions">
+        )}
+        {activeSection === "transactions" && <section id="transactions">
   <TransactionFilters
     searchTerm={searchTerm}
     typeFilter={typeFilter}
@@ -1121,6 +1131,7 @@ if (!session) {
 
   <TransactionTable
     transactions={filteredTransactions}
+    onRepeat={(item) => startTransaction("repeat", item)}
     onEdit={handleEditTransaction}
     onDelete={handleDeleteTransaction}
     onViewReceipt={handleViewReceipt}
@@ -1128,11 +1139,13 @@ if (!session) {
     isExporting={isExporting}
     isLoading={isTransactionsLoading}
   />
-</section>
+</section>}
       </main>
 
       {isFormOpen && (
   <TransactionForm
+    mode={formMode}
+    draft={repeatDraft}
     initialTransaction={editingTransaction}
     onClose={closeForm}
     onSubmit={handleSaveTransaction}

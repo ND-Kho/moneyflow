@@ -2259,3 +2259,56 @@ table tbody tr:hover {
     border-radius: 22px 22px 0 0;
   }
 }
+
+/* The spending journal uses the same navigation on phones and desktops. */
+.app-layout {
+  --journal-green: #165738;
+  --journal-ink: #17291f;
+  --journal-line: #d8ded5;
+  background: #faf9f5;
+  color: var(--journal-ink);
+  min-height: 100dvh;
+}
+.app-layout .main-content { max-width: 1100px; }
+.journal-head, .journal-toolbar, .journal-meter, .journal-actions,
+.journal-wordmark, .journal-actions button { display: flex; align-items: center; }
+.journal-head { padding: 8px 0 18px; justify-content: space-between; border-bottom: 1px solid var(--journal-line); }
+.journal-wordmark { gap: 10px; font-size: 23px; font-weight: 750; letter-spacing: -.045em; }
+.journal-wordmark span, .journal-category-icon, .journal-head button { display: grid; place-items: center; }
+.journal-wordmark span { background: var(--journal-green); color: white; width: 34px; height: 34px; border-radius: 9px; font-size: 25px; }
+.journal-head button { border: 0; border-radius: 50%; width: 44px; height: 44px; background: #e0ead7; font-weight: 700; color: var(--journal-ink); }
+.journal-toolbar { margin: 16px 0 20px; gap: 14px; justify-content: space-between; }
+.journal-toolbar .month-button { color: var(--journal-ink); background: transparent; border: none; padding-left: 0; box-shadow: none; font-size: 16px; }
+.journal-overview { max-width: 720px; }
+.journal-overview h1 { font-size: 16px; font-weight: 550; margin: 0; }
+.journal-total { font-size: clamp(32px, 6vw, 44px); font-weight: 650; letter-spacing: -.045em; line-height: 1.15; margin: 9px 0 17px; }
+.journal-meter { gap: 12px; font-size: 13px; font-weight: 600; }
+.journal-meter progress { flex: 1; width: 0; height: 8px; accent-color: var(--journal-green); border: 0; border-radius: 9px; overflow: hidden; background: #dae6d4; }
+.journal-meter progress::-webkit-progress-bar { background: #dae6d4; }
+.journal-meter progress::-webkit-progress-value { background: var(--journal-green); border-radius: 9px; }
+.journal-budget, .journal-link { border: 0; background: transparent; color: var(--journal-green); padding: 7px 0; min-height: 40px; text-align: left; font: inherit; font-size: 14px; }
+.journal-actions { gap: 10px; margin: 12px 0 24px; }
+.journal-actions button { justify-content: center; gap: 9px; min-height: 48px; padding: 8px 16px; border: 1px solid var(--journal-green); border-radius: 10px; background: transparent; color: var(--journal-green); font-weight: 650; font-size: 15px; }
+.journal-actions button:first-child { flex: 1.4; background: var(--journal-green); color: white; }
+.journal-actions button:last-child { flex: 1; }
+.journal-list-heading { border-top: 1px solid var(--journal-line); padding-top: 20px; }
+.journal-overview h2 { font-size: 21px; margin: 0 0 16px; }
+.journal-overview h3 { color: #56665a; font-size: 13px; font-weight: 600; margin: 16px 0 4px; }
+.journal-row { border-bottom: 1px solid var(--journal-line); }
+.journal-row summary { display: grid; grid-template-columns: 38px minmax(0,1fr) auto; gap: 12px; align-items: center; padding: 12px 0; cursor: pointer; }
+.journal-row summary::-webkit-details-marker { display: none; }
+.journal-category-icon { border-radius: 10px; width: 38px; height: 38px; background: #e2eadb; }
+.journal-item-name { min-width: 0; overflow-wrap: anywhere; }
+.journal-item-name small { display: block; color: #57645c; margin-top: 4px; }
+.journal-amount { font-size: 14px; font-variant-numeric: tabular-nums; }
+.journal-link { font-weight: 600; }
+.scan-first .receipt-upload { order: -1; }
+.app-layout .primary-button { background: var(--journal-green); color: white; }
+.app-layout .sidebar { background: #183c2b; }
+@media (max-width: 1000px) {
+  .app-layout .sidebar { background: #faf9f5; border-top: 1px solid var(--journal-line); box-shadow: none; }
+  .app-layout .sidebar-nav { grid-template-columns: repeat(3, 1fr); }
+  .app-layout .nav-item { color: #59665b; text-align: center; align-items: center; font-size: 12px; }
+  .app-layout .nav-item.active { color: var(--journal-green); background: #e8eee3; }
+  .app-layout .main-content { padding-inline: clamp(16px, 4vw, 36px); }
+}
