@@ -1,4 +1,5 @@
 const iconPaths = {
+  receipt: <path d="M5 3h14v18l-3-2-4 2-4-2-3 2V3zm4 5h6m-6 4h6m-6 4h4" />,
   scan: <path d="M9 4H5a1 1 0 0 0-1 1v4m11-5h4a1 1 0 0 1 1 1v4M4 15v4a1 1 0 0 0 1 1h4m11-5v4a1 1 0 0 1-1 1h-4" />,
   pencil: <path d="m4 16 12-12 4 4L8 20l-5 1 1-5zm10-10 4 4" />,
   overview: (

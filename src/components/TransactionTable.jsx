@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { formatCurrency } from "../utils/finance";
 
 function formatDate(date) {
@@ -16,6 +17,19 @@ function TransactionTable({
   isExporting,
   isLoading = false,
 }) {
+  const [confirmId, setConfirmId] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  async function confirmDelete(id) {
+    setDeleting(true);
+    try {
+      await onDelete(id);
+    } finally {
+      setDeleting(false);
+      setConfirmId(null);
+    }
+  }
+
   return (
     <section className="panel transaction-panel" aria-busy={isLoading}>
       <div className="panel-header">
@@ -121,12 +135,23 @@ function TransactionTable({
                     <button
                       className="delete-button"
                       type="button"
-                      onClick={() => onDelete(transaction.id)}
+                      onClick={() => setConfirmId(transaction.id)}
+                      disabled={deleting}
                       aria-label={`Xóa giao dịch ${transaction.title}`}
                     >
                       Xóa
                     </button>
                   </div>
+                  {confirmId === transaction.id && (
+                    <div className="transaction-delete-confirm">
+                      <span>Xóa giao dịch này?</span>
+                      <button type="button" onClick={() => setConfirmId(null)} disabled={deleting}>Hủy</button>
+                      <button type="button" className="delete-button" disabled={deleting}
+                        onClick={() => confirmDelete(transaction.id)}>
+                        {deleting ? "Đang xóa…" : "Xác nhận xóa"}
+                      </button>
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}
