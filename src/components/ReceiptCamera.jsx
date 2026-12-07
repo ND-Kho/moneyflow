@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { findReceiptFrame, isSteadyReceipt } from "../utils/receiptFrame";
+import { findReceiptFrame, getSquareCameraCrop, isSteadyReceipt, RECEIPT_GUIDE_INSET } from "../utils/receiptFrame";
 
 const MAX_CAPTURE_DIMENSION = 2400;
 
@@ -13,18 +13,21 @@ function cameraError(error) {
   return "Không thể mở camera. Hãy thử lại hoặc chọn ảnh có sẵn.";
 }
 
-function captureFrame(video, frame) {
+function captureFrame(video, crop, frame) {
   const left = Math.max(0, frame.left - 0.04);
   const top = Math.max(0, frame.top - 0.04);
-  const width = (Math.min(1, frame.right + 0.04) - left) * video.videoWidth;
-  const height = (Math.min(1, frame.bottom + 0.04) - top) * video.videoHeight;
+  const width = (Math.min(1, frame.right + 0.04) - left) * crop.size;
+  const height = (Math.min(1, frame.bottom + 0.04) - top) * crop.size;
   const scale = Math.min(1, MAX_CAPTURE_DIMENSION / Math.max(width, height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Không thể chụp ảnh trên thiết bị này.");
-  context.drawImage(video, left * video.videoWidth, top * video.videoHeight, width, height, 0, 0, canvas.width, canvas.height);
+  context.drawImage(
+    video, crop.x + left * crop.size, crop.y + top * crop.size, width, height,
+    0, 0, canvas.width, canvas.height,
+  );
 
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
@@ -53,6 +56,7 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
     let stream;
     let timer;
     let previousFrame;
+    let previousVideoSize;
     let lastAttemptedFrame;
     let steadyFrames = 0;
     let capturing = false;
@@ -72,17 +76,22 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
         return;
       }
 
+      const sampleSize = 144;
+      canvas.width = sampleSize;
+      canvas.height = sampleSize;
+
       timer = window.setInterval(async () => {
         if (!active || capturing || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
-        const scale = 144 / Math.max(video.videoWidth, video.videoHeight);
-        const width = Math.max(1, Math.round(video.videoWidth * scale));
-        const height = Math.max(1, Math.round(video.videoHeight * scale));
-        if (canvas.width !== width || canvas.height !== height) {
-          canvas.width = width;
-          canvas.height = height;
+        const videoSize = `${video.videoWidth}x${video.videoHeight}`;
+        if (previousVideoSize !== videoSize) {
+          previousVideoSize = videoSize;
+          previousFrame = null;
+          lastAttemptedFrame = null;
+          steadyFrames = 0;
         }
-        context.drawImage(video, 0, 0, width, height);
-        const frame = findReceiptFrame(context.getImageData(0, 0, width, height));
+        const crop = getSquareCameraCrop(video.videoWidth, video.videoHeight);
+        context.drawImage(video, crop.x, crop.y, crop.size, crop.size, 0, 0, sampleSize, sampleSize);
+        const frame = findReceiptFrame(context.getImageData(0, 0, sampleSize, sampleSize));
         steadyFrames = frame ? (isSteadyReceipt(previousFrame, frame) ? steadyFrames + 1 : 1) : 0;
         previousFrame = frame;
         setHasReceipt(Boolean(frame));
@@ -94,7 +103,7 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
         setIsCapturing(true);
         setError("");
         try {
-          const file = await captureFrame(video, frame);
+          const file = await captureFrame(video, crop, frame);
           if (active) onSelectRef.current(file);
         } catch (error) {
           if (active) setError(error.message);
@@ -161,7 +170,8 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
       <div className={status === "ready" ? "receipt-camera-view is-ready" : "receipt-camera-view"}>
         <div className="receipt-camera-frame">
           <video ref={videoRef} autoPlay muted playsInline aria-label="Hình ảnh trực tiếp từ camera" />
-          {status === "ready" && <div className={hasReceipt ? "receipt-camera-guide is-detected" : "receipt-camera-guide"} aria-hidden="true" />}
+          {status === "ready" && <div className={hasReceipt ? "receipt-camera-guide is-detected" : "receipt-camera-guide"}
+            style={{ inset: `${RECEIPT_GUIDE_INSET * 100}%` }} aria-hidden="true" />}
         </div>
         {status === "opening" && <p role="status">Đang mở camera…</p>}
         {status === "unavailable" && <p>Camera không khả dụng</p>}
