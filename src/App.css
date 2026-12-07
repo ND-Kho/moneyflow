@@ -2404,9 +2404,12 @@ table tbody tr:hover {
 }
 
 .receipt-camera-view {
+  position: relative;
   display: grid;
   place-items: center;
-  min-height: min(230px, 38dvh);
+  justify-self: center;
+  width: min(100%, 53svh, 440px);
+  aspect-ratio: 1;
   overflow: hidden;
   border-radius: 14px;
   background: #13271d;
@@ -2414,30 +2417,45 @@ table tbody tr:hover {
   text-align: center;
 }
 
-.receipt-camera-view:not(.is-ready) .receipt-camera-frame {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
+.receipt-camera-view:not(.is-ready) .receipt-camera-frame { opacity: 0; }
 
 .receipt-camera-frame {
-  position: relative;
-  max-width: 100%;
+  position: absolute;
+  inset: 0;
 }
 
 .receipt-camera video {
   display: block;
-  max-width: 100%;
-  max-height: 53dvh;
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
 }
 
 .receipt-camera-guide {
   position: absolute;
-  inset: 9% 15%;
   border: 2px solid #e8faee;
   border-radius: 12px;
   pointer-events: none;
+}
+
+@media (max-width: 760px) {
+  .receipt-camera-backdrop {
+    align-items: start;
+    justify-items: stretch;
+  }
+
+  .receipt-camera-modal {
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .receipt-camera { padding: 12px 16px 20px; }
+  .receipt-camera-view { width: min(100%, 62svh, 440px); }
 }
 
 .receipt-camera-hint {

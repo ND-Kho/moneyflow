@@ -463,7 +463,7 @@ function TransactionForm({
 
   return (
     <div
-      className="modal-backdrop"
+      className={isCameraOpen ? "modal-backdrop receipt-camera-backdrop" : "modal-backdrop"}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !isBusyRef.current) {
           onClose();
@@ -471,7 +471,7 @@ function TransactionForm({
       }}
     >
       <section
-        className="transaction-modal"
+        className={isCameraOpen ? "transaction-modal receipt-camera-modal" : "transaction-modal"}
         ref={modalRef}
         role="dialog"
         aria-modal="true"

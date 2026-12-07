@@ -1,5 +1,9 @@
-const GUIDE_X = 0.15;
-const GUIDE_Y = 0.09;
+export const RECEIPT_GUIDE_INSET = 0.09;
+
+export function getSquareCameraCrop(width, height) {
+  const size = Math.min(width, height);
+  return { x: (width - size) / 2, y: (height - size) / 2, size };
+}
 
 // Work on a small grayscale frame so detection can run locally on mobile.
 export function findReceiptFrame({ data, width, height }) {
@@ -19,7 +23,7 @@ export function findReceiptFrame({ data, width, height }) {
   for (let level = 0; level < histogram.length; level += 1) {
     samples += histogram[level];
     if (samples >= size * 0.20 && !background) background = level || 1;
-    if (samples >= size * 0.90) {
+    if (samples >= size * 0.94) {
       paper = level;
       break;
     }
@@ -69,10 +73,10 @@ export function findReceiptFrame({ data, width, height }) {
   const { left, right, top, bottom, points } = largest;
   const boxWidth = right - left + 1;
   const boxHeight = bottom - top + 1;
-  if (left < (GUIDE_X - 0.03) * width || right >= (1 - GUIDE_X + 0.03) * width ||
-      top < (GUIDE_Y - 0.03) * height || bottom >= (1 - GUIDE_Y + 0.03) * height ||
+  if (left < (RECEIPT_GUIDE_INSET - 0.03) * width || right >= (1 - RECEIPT_GUIDE_INSET + 0.03) * width ||
+      top < (RECEIPT_GUIDE_INSET - 0.03) * height || bottom >= (1 - RECEIPT_GUIDE_INSET + 0.03) * height ||
       left > width * 0.48 || right < width * 0.52 || top > height * 0.48 || bottom < height * 0.52 ||
-      points < size * 0.10 || points < boxWidth * boxHeight * 0.70) return null;
+      points < size * 0.065 || points < boxWidth * boxHeight * 0.70) return null;
 
   // Interior dark pixels distinguish printed content from a blank bright surface.
   let dark = 0;

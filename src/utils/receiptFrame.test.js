@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { findReceiptFrame, isSteadyReceipt } from "./receiptFrame";
+import { findReceiptFrame, getSquareCameraCrop, isSteadyReceipt } from "./receiptFrame";
 
 function frame({ left = 30, right = 70, top = 15, bottom = 86, paper = 228, text = true } = {}) {
   const width = 100;
@@ -8,7 +8,7 @@ function frame({ left = 30, right = 70, top = 15, bottom = 86, paper = 228, text
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
       const onPaper = x >= left && x < right && y >= top && y < bottom;
-      const ink = text && y > top + 10 && y < bottom - 9 && y % 5 === 0 && x >= left + 7 && x < right - 7;
+      const ink = text && y > top + 10 && y < bottom - 9 && y % 5 === 0 && x >= left + Math.min(7, Math.floor((right - left) / 5)) && x < right - Math.min(7, Math.floor((right - left) / 5));
       const gray = onPaper ? ink ? 40 : paper : 51;
       data.set([gray, gray, gray, 255], (y * width + x) * 4);
     }
@@ -29,4 +29,14 @@ it("waits on blank surfaces, clipped or distant receipts and insufficient contra
   expect(findReceiptFrame(frame({ left: 4, right: 45 }))).toBeNull();
   expect(findReceiptFrame(frame({ left: 48, right: 52, top: 48, bottom: 52 }))).toBeNull();
   expect(findReceiptFrame(frame({ paper: 75 }))).toBeNull();
+});
+
+it("matches a square view for portrait and landscape camera sources", () => {
+  expect(getSquareCameraCrop(1920, 1080)).toEqual({ x: 420, y: 0, size: 1080 });
+  expect(getSquareCameraCrop(1080, 1920)).toEqual({ x: 0, y: 420, size: 1080 });
+  expect(getSquareCameraCrop(720, 720)).toEqual({ x: 0, y: 0, size: 720 });
+});
+
+it("recognizes a long, narrow receipt within the square guide", () => {
+  expect(findReceiptFrame(frame({ left: 43, right: 57, top: 13, bottom: 85 }))).not.toBeNull();
 });
