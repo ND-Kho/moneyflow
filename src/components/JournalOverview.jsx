@@ -12,31 +12,46 @@ function dayLabel(date) {
 }
 
 export default function JournalOverview({
-  transactions, expense, limit, percent, loading, budgetLoading,
+  transactions, expense, income, balance, limit, percent, loading, budgetLoading,
   onBudget, onScan, onManual, onRepeat, onShowAll,
 }) {
   const recent = [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
   return (
     <section className="journal-overview">
-      <h1>Đã chi trong tháng</h1>
-      <p className="journal-total">{loading ? "…" : formatCurrency(expense)}</p>
-      {limit > 0 && !budgetLoading && !loading && (
-        <div className="journal-meter">
-          <progress value={Math.min(percent, 100)} max="100" aria-label="Ngân sách đã dùng" />
-          <span>{percent}%</span>
+      <div className="journal-summary">
+        <h2>Đã chi trong tháng</h2>
+        <p className="journal-total">{loading ? "…" : formatCurrency(expense)}</p>
+        {limit > 0 && !budgetLoading && !loading && (
+          <div className="journal-meter">
+            <progress value={Math.min(percent, 100)} max="100" aria-label="Ngân sách đã dùng" />
+            <span>{percent}%</span>
+          </div>
+        )}
+        <button type="button" className="journal-budget" onClick={onBudget}>
+          {budgetLoading || loading ? "Đang tải ngân sách…" : limit <= 0 ? "Đặt ngân sách tháng"
+            : expense > limit ? "Vượt ngân sách " + formatCurrency(expense - limit)
+            : "Còn " + formatCurrency(limit - expense) + " trong ngân sách"} ›
+        </button>
+        <dl className="journal-balances">
+          <div><dt>Thu nhập</dt><dd>{loading ? "…" : formatCurrency(income)}</dd></div>
+          <div><dt>Số dư tháng</dt><dd>{loading ? "…" : formatCurrency(balance)}</dd></div>
+        </dl>
+        <div className="journal-actions">
+          <button type="button" onClick={onScan}><Icon name="scan" />Quét hóa đơn</button>
+          <button type="button" onClick={onManual}><Icon name="pencil" />Nhập tay</button>
         </div>
-      )}
-      <button type="button" className="journal-budget" onClick={onBudget}>
-        {budgetLoading || loading ? "Đang tải ngân sách…" : limit <= 0 ? "Đặt ngân sách tháng"
-          : expense > limit ? "Vượt ngân sách " + formatCurrency(expense - limit)
-          : "Còn " + formatCurrency(limit - expense) + " trong ngân sách"} ›
-      </button>
-      <div className="journal-actions">
-        <button type="button" onClick={onScan}><Icon name="scan" />Quét hóa đơn</button>
-        <button type="button" onClick={onManual}><Icon name="pencil" />Nhập tay</button>
       </div>
-      <div className="journal-list-heading"><h2>Giao dịch gần đây</h2></div>
-      {loading ? <p role="status">Đang tải giao dịch…</p> : !recent.length ? <p>Tháng này chưa có giao dịch.</p> :
+      <section className="journal-activity" aria-labelledby="journal-activity-title">
+        <div className="journal-list-heading">
+          <h2 id="journal-activity-title">Giao dịch gần đây</h2>
+          {recent.length > 0 && <button type="button" className="journal-link" onClick={onShowAll}>Xem tất cả →</button>}
+        </div>
+        {loading ? <p role="status">Đang tải giao dịch…</p> : !recent.length ? (
+          <div className="journal-empty">
+            <span><Icon name="receipt" size={24} /></span>
+            <p>Tháng này chưa có giao dịch.</p>
+          </div>
+        ) :
         recent.map((item, index) => (
           <Fragment key={item.id}>
             {recent[index - 1]?.date !== item.date && <h3>{dayLabel(item.date)}</h3>}
@@ -50,7 +65,7 @@ export default function JournalOverview({
             </details>
           </Fragment>
         ))}
-      {recent.length > 0 && <button type="button" className="journal-link" onClick={onShowAll}>Xem tất cả giao dịch →</button>}
+      </section>
     </section>
   );
 }

@@ -30,6 +30,7 @@ function AuthPage({ recoveryMode = false, onRecoveryComplete }) {
 
   function switchMode(nextMode) {
     setMode(nextMode);
+    setShowPassword(false);
     setMessage("");
     setErrorMessage("");
 
@@ -77,7 +78,7 @@ function AuthPage({ recoveryMode = false, onRecoveryComplete }) {
         window.history.replaceState({}, document.title, window.location.pathname);
         onRecoveryComplete?.();
       } else if (isRegisterMode) {
-        const { error } = await supabase.auth.signUp({
+        const { data, error } = await supabase.auth.signUp({
           email,
           password,
         });
@@ -86,7 +87,7 @@ function AuthPage({ recoveryMode = false, onRecoveryComplete }) {
           throw error;
         }
 
-        setMessage("Đăng ký thành công. Bạn đang được đăng nhập...");
+        if (!data.session) setMessage("Kiểm tra email để xác nhận tài khoản.");
       } else {
         const { error } = await supabase.auth.signInWithPassword({
           email,
@@ -140,183 +141,115 @@ function AuthPage({ recoveryMode = false, onRecoveryComplete }) {
 
   return (
     <main className="auth-page">
-      <section className="auth-introduction">
-        <Brand
-          className="auth-brand"
-          subtitle="Quản lý tài chính cá nhân"
-        />
+      <form className="auth-card" onSubmit={handleSubmit} aria-labelledby="auth-title">
+        <Brand subtitle="" />
+        <h1 id="auth-title">
+          {isRecoveryMode ? "Đặt mật khẩu mới" : isRegisterMode ? "Tạo tài khoản" : "Đăng nhập"}
+        </h1>
 
-        <div className="auth-introduction-content">
-          <p className="auth-eyebrow">PERSONAL FINANCE</p>
-
-          <h1>
-            Kiểm soát chi tiêu,
-            <span> làm chủ tài chính.</span>
-          </h1>
-
-          <p className="auth-description">
-            Ghi chép các khoản thu chi, phân tích ngân sách và theo dõi
-            tình hình tài chính cá nhân trên một giao diện trực quan.
-          </p>
-
-          <div className="auth-feature-list">
-            <div>
-              <strong>✓</strong>
-              <span>Quản lý khoản thu và chi</span>
-            </div>
-
-            <div>
-              <strong>✓</strong>
-              <span>Thống kê bằng biểu đồ trực quan</span>
-            </div>
-
-            <div>
-              <strong>✓</strong>
-              <span>Dữ liệu riêng biệt cho từng tài khoản</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="auth-form-section">
-        <form className="auth-card" onSubmit={handleSubmit}>
-          <Brand
-            className="auth-mobile-brand"
-            subtitle="Quản lý tài chính cá nhân"
-          />
-
-          <div>
-            <p className="page-label">
-              {isRecoveryMode
-                ? "BẢO MẬT TÀI KHOẢN"
-                : isRegisterMode
-                ? "TẠO TÀI KHOẢN"
-                : "CHÀO MỪNG TRỞ LẠI"}
-            </p>
-
-            <h2>
-              {isRecoveryMode
-                ? "Đặt mật khẩu mới"
-                : isRegisterMode
-                ? "Đăng ký MoneyFlow"
-                : "Đăng nhập"}
-            </h2>
-
-            <p className="auth-card-description">
-              {isRecoveryMode
-                ? "Tạo mật khẩu mới có ít nhất 6 ký tự cho tài khoản của bạn."
-                : isRegisterMode
-                ? "Tạo tài khoản để bắt đầu theo dõi tài chính cá nhân."
-                : "Nhập thông tin tài khoản để tiếp tục quản lý chi tiêu."}
-            </p>
-          </div>
-
-          {!isRecoveryMode && (
-            <label htmlFor="auth-email">
-              Email
-              <input
-                id="auth-email"
-                name="email"
-                type="email"
-                value={form.email}
-                onChange={handleChange}
-                placeholder="name@example.com"
-                autoComplete="email"
-              />
-            </label>
-          )}
-
-          <label htmlFor="auth-password">
-            Mật khẩu
-            <span className="password-input">
-              <input
-                id="auth-password"
-                name="password"
-                type={showPassword ? "text" : "password"}
-                value={form.password}
-                onChange={handleChange}
-                placeholder="Tối thiểu 6 ký tự"
-                autoComplete={
-                  isRegisterMode || isRecoveryMode
-                    ? "new-password"
-                    : "current-password"
-                }
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((currentValue) => !currentValue)}
-                aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-                aria-pressed={showPassword}
-              >
-                <Icon name={showPassword ? "eyeOff" : "eye"} size={18} />
-              </button>
-            </span>
+        {!isRecoveryMode && (
+          <label htmlFor="auth-email">
+            Email
+            <input
+              id="auth-email"
+              name="email"
+              type="email"
+              value={form.email}
+              onChange={handleChange}
+              autoComplete="email"
+            />
           </label>
+        )}
 
-          {(isRegisterMode || isRecoveryMode) && (
-            <label htmlFor="auth-confirm-password">
-              Xác nhận mật khẩu
-              <input
-                id="auth-confirm-password"
-                name="confirmPassword"
-                type={showPassword ? "text" : "password"}
-                value={form.confirmPassword}
-                onChange={handleChange}
-                placeholder="Nhập lại mật khẩu"
-                autoComplete="new-password"
-              />
-            </label>
-          )}
-
-          {!isRegisterMode && !isRecoveryMode && (
+        <label htmlFor="auth-password">
+          Mật khẩu
+          <span className="password-input">
+            <input
+              id="auth-password"
+              name="password"
+              type={showPassword ? "text" : "password"}
+              value={form.password}
+              onChange={handleChange}
+              autoComplete={
+                isRegisterMode || isRecoveryMode
+                  ? "new-password"
+                  : "current-password"
+              }
+            />
             <button
-              className="forgot-password-button"
               type="button"
-              onClick={handleForgotPassword}
-              disabled={isSubmitting}
+              onClick={() => setShowPassword((currentValue) => !currentValue)}
+              aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+              aria-pressed={showPassword}
             >
-              Quên mật khẩu?
+              <Icon name={showPassword ? "eyeOff" : "eye"} size={18} />
             </button>
-          )}
+          </span>
+        </label>
 
-          {errorMessage && (
-            <p className="auth-message error" role="alert">{errorMessage}</p>
-          )}
+        {(isRegisterMode || isRecoveryMode) && (
+          <label htmlFor="auth-confirm-password">
+            Nhập lại mật khẩu
+            <input
+              id="auth-confirm-password"
+              name="confirmPassword"
+              type={showPassword ? "text" : "password"}
+              value={form.confirmPassword}
+              onChange={handleChange}
+              autoComplete="new-password"
+            />
+          </label>
+        )}
 
-          {message && (
-            <p className="auth-message success" role="status">{message}</p>
-          )}
-
+        {!isRegisterMode && !isRecoveryMode && (
           <button
-            className="auth-submit-button"
-            type="submit"
+            className="forgot-password-button"
+            type="button"
+            onClick={handleForgotPassword}
             disabled={isSubmitting}
           >
-            {isSubmitting
-              ? "Đang xử lý..."
-              : isRecoveryMode
-              ? "Lưu mật khẩu mới"
-              : isRegisterMode
-              ? "Tạo tài khoản"
-              : "Đăng nhập"}
+            Quên mật khẩu?
           </button>
+        )}
 
-          {!isRecoveryMode && <p className="auth-switch">
-            {isRegisterMode
-              ? "Bạn đã có tài khoản?"
-              : "Bạn chưa có tài khoản?"}
+        {errorMessage && (
+          <p className="auth-message error" role="alert">{errorMessage}</p>
+        )}
 
-            <button
-              type="button"
-              onClick={() =>
-                switchMode(isRegisterMode ? "login" : "register")
-              }
-            >
-              {isRegisterMode ? "Đăng nhập" : "Đăng ký ngay"}
-            </button>
-          </p>}
-        </form>
-      </section>
+        {message && (
+          <p className="auth-message success" role="status">{message}</p>
+        )}
+
+        <button
+          className="auth-submit-button"
+          type="submit"
+          disabled={isSubmitting}
+        >
+          {isSubmitting
+            ? "Đang xử lý..."
+            : isRecoveryMode
+            ? "Lưu mật khẩu mới"
+            : isRegisterMode
+            ? "Tạo tài khoản"
+            : "Đăng nhập"}
+        </button>
+
+        {!isRecoveryMode && <p className="auth-switch">
+          {isRegisterMode
+            ? "Bạn đã có tài khoản?"
+            : "Bạn chưa có tài khoản?"}
+
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={() =>
+              switchMode(isRegisterMode ? "login" : "register")
+            }
+          >
+            {isRegisterMode ? "Đăng nhập" : "Đăng ký ngay"}
+          </button>
+        </p>}
+      </form>
     </main>
   );
 }

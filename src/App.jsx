@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import JournalOverview from "./components/JournalOverview";
-import toast, { Toaster } from "react-hot-toast";
+import AccountMenu from "./components/AccountMenu";
 import "./App.css";
 
 import { supabase } from "./lib/supabase";
@@ -37,6 +37,7 @@ import {
   isValidTransaction,
 } from "./utils/transactions";
 
+const sectionTitles = { overview: "Tổng quan", transactions: "Giao dịch", statistics: "Thống kê", budget: "Ngân sách" };
 const RECEIPTS_BUCKET = "receipts";
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
 const ALLOWED_RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -257,7 +258,6 @@ function App() {
         controller = new AbortController();
         ownerId = user?.id;
         generation += 1;
-        toast.remove();
         setIsPasswordRecovery(false);
       }
       const initialRecovery = event === "INITIAL_SESSION" && (
@@ -304,6 +304,17 @@ function App() {
 function Dashboard({ user, sessionSignal }) {
   const userId = user.id;
   const monthVersion = useRef(0);
+  const [notice, setNotice] = useState(null);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+
+  function showError(message) {
+    setNotice({ message, error: true });
+  }
+
+  function showSuccess(message) {
+    setNotice({ message, error: false });
+  }
+
  const [transactions, setTransactions] = useState([]);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [formMode, setFormMode] = useState("manual");
@@ -339,7 +350,7 @@ useEffect(() => {
       .eq("user_id", userId).order("transaction_date", { ascending: false })
       .abortSignal(controller.signal);
     if (controller.signal.aborted || sessionSignal.aborted) return;
-    if (error) toast.error("Lỗi kết nối máy chủ, không thể tải giao dịch.");
+    if (error) showError("Lỗi kết nối máy chủ, không thể tải giao dịch.");
     else setTransactions(data.map(item => ({ ...item, date: item.transaction_date })));
     setIsTransactionsLoading(false);
   }
@@ -371,7 +382,7 @@ useEffect(() => {
       .eq("user_id", userId).eq("month_key", selectedMonth)
       .abortSignal(controller.signal).maybeSingle();
     if (sessionSignal.aborted || controller.signal.aborted || version !== monthVersion.current) return;
-    if (error) toast.error("Không thể tải ngân sách tháng.");
+    if (error) showError("Không thể tải ngân sách tháng.");
     else {
       setMonthlyBudgetLimit(Number(data?.amount ?? 0));
       setBudgetInput(data ? String(Number(data.amount)) : "");
@@ -383,20 +394,15 @@ useEffect(() => {
 }, [selectedMonth, userId, sessionSignal]);
 
 async function handleLogout() {
-  const confirmed = window.confirm(
-    "Bạn có chắc chắn muốn đăng xuất không?"
-  );
-
-  if (!confirmed) {
-    return;
-  }
-
-  const { error } = await supabase.auth.signOut({
-    scope: "local",
-  });
-
-  if (error) {
-    toast.error(`Không thể đăng xuất: ${error.message}`);
+  if (isSigningOut || sessionSignal.aborted) return;
+  setIsSigningOut(true);
+  try {
+    const { error } = await supabase.auth.signOut({ scope: "local" });
+    if (error) throw error;
+  } catch {
+    if (!sessionSignal.aborted) showError("Không thể đăng xuất. Vui lòng thử lại.");
+  } finally {
+    if (!sessionSignal.aborted) setIsSigningOut(false);
   }
 }
 
@@ -464,8 +470,8 @@ const { income: totalIncome, expense: totalExpense, balance } = useMemo(
   [dashboardTransactions]
 );
 
-const selectedMonthExpense = useMemo(
-  () => getTransactionTotals(selectedMonthTransactions).expense,
+const { expense: selectedMonthExpense, income: selectedMonthIncome, balance: selectedMonthBalance } = useMemo(
+  () => getTransactionTotals(selectedMonthTransactions),
   [selectedMonthTransactions]
 );
 
@@ -480,25 +486,15 @@ const monthlyData = useMemo(
   [selectedMonth, transactions]
 );
 
-const expenseCategoryData = useMemo(
-  () =>
-    Object.values(
-      dashboardTransactions
-        .filter((transaction) => transaction.type === "expense")
-        .reduce((result, transaction) => {
-          if (!result[transaction.category]) {
-            result[transaction.category] = {
-              name: transaction.category,
-              value: 0,
-            };
-          }
-
-          result[transaction.category].value += Number(transaction.amount);
-          return result;
-        }, {})
-    ),
-  [dashboardTransactions]
-);
+const expenseCategoryData = useMemo(() => {
+  const totalsByCategory = new Map();
+  for (const { type, category, amount } of dashboardTransactions) {
+    if (type === "expense") {
+      totalsByCategory.set(category, (totalsByCategory.get(category) ?? 0) + Number(amount));
+    }
+  }
+  return Array.from(totalsByCategory, ([name, value]) => ({ name, value }));
+}, [dashboardTransactions]);
 
 const categories = useMemo(
   () =>
@@ -550,12 +546,12 @@ async function handleSaveTransaction(transaction) {
   if (sessionSignal.aborted) return false;
 
   if (!isValidTransaction(transaction)) {
-    toast.error("Dữ liệu giao dịch không hợp lệ. Vui lòng kiểm tra lại.");
+    showError("Dữ liệu giao dịch không hợp lệ. Vui lòng kiểm tra lại.");
     return false;
   }
 
   if (!isValidReceiptFile(transaction.receiptFile)) {
-    toast.error("Ảnh hóa đơn phải là JPG, PNG hoặc WebP và không vượt quá 5 MB.");
+    showError("Ảnh hóa đơn phải là JPG, PNG hoặc WebP và không vượt quá 5 MB.");
     return false;
   }
 
@@ -571,7 +567,7 @@ async function handleSaveTransaction(transaction) {
         );
       } catch (uploadError) {
         console.error("Lỗi tải ảnh hóa đơn:", uploadError);
-        if (!sessionSignal.aborted) toast.error(`Tải ảnh hóa đơn thất bại: ${uploadError.message}`);
+        if (!sessionSignal.aborted) showError(`Tải ảnh hóa đơn thất bại: ${uploadError.message}`);
         return false;
       }
     }
@@ -605,7 +601,7 @@ async function handleSaveTransaction(transaction) {
     if (error) {
       await removeReceipt(uploadedReceiptPath);
       console.error("Lỗi cập nhật giao dịch:", error);
-      if (!sessionSignal.aborted) toast.error("Lỗi kết nối máy chủ, không thể cập nhật giao dịch.");
+      if (!sessionSignal.aborted) showError("Lỗi kết nối máy chủ, không thể cập nhật giao dịch.");
       return false;
     }
 
@@ -652,7 +648,7 @@ async function handleSaveTransaction(transaction) {
 
     if (error) {
       console.error("Lỗi thêm giao dịch:", error);
-      if (!sessionSignal.aborted) toast.error("Lỗi kết nối máy chủ, không thể thêm giao dịch.");
+      if (!sessionSignal.aborted) showError("Lỗi kết nối máy chủ, không thể thêm giao dịch.");
       return false;
     }
 
@@ -690,7 +686,7 @@ async function handleSaveTransaction(transaction) {
           .eq("id", data.id)
           .eq("user_id", user.id);
         console.error("Lỗi lưu ảnh hóa đơn:", receiptError);
-        if (!sessionSignal.aborted) toast.error(`Lưu ảnh hóa đơn thất bại: ${receiptError.message}`);
+        if (!sessionSignal.aborted) showError(`Lưu ảnh hóa đơn thất bại: ${receiptError.message}`);
         return false;
       }
     }
@@ -721,21 +717,14 @@ async function handleSaveTransaction(transaction) {
   }
 
   closeForm();
-  toast.success(
-    wasEditing
-      ? "Đã cập nhật giao dịch trên đám mây thành công!"
-      : "Đã lưu giao dịch lên đám mây thành công!"
-  );
+  showSuccess(wasEditing ? "Đã cập nhật giao dịch." : "Đã lưu giao dịch.");
 
   if (
     version === monthVersion.current && monthlyBudgetLimit > 0 &&
     expenseBeforeSave < monthlyBudgetLimit &&
     expenseAfterSave >= monthlyBudgetLimit
   ) {
-    toast.error("Nguy hiểm: Bạn vừa chi tiêu vượt ngân sách tháng!", {
-      duration: 6000,
-      icon: "⚠️",
-    });
+    showError("Đã lưu giao dịch. Chi tiêu đã chạm hoặc vượt ngân sách tháng.");
   }
   return true;
 }
@@ -748,14 +737,6 @@ function handleEditTransaction(transaction) {
 }
 
 async function handleDeleteTransaction(id) {
-  const confirmed = window.confirm(
-    "Bạn có chắc chắn muốn xóa giao dịch này không?"
-  );
-
-  if (!confirmed) {
-    return;
-  }
-
   if (sessionSignal.aborted) return;
 
   const transactionToDelete = transactions.find(
@@ -770,7 +751,7 @@ async function handleDeleteTransaction(id) {
 
   if (error) {
     console.error("Lỗi xóa giao dịch:", error.message);
-    if (!sessionSignal.aborted) toast.error("Lỗi kết nối máy chủ, không thể xóa giao dịch.");
+    if (!sessionSignal.aborted) showError("Lỗi kết nối máy chủ, không thể xóa giao dịch.");
     return;
   }
 
@@ -782,7 +763,7 @@ async function handleDeleteTransaction(id) {
     )
   );
   if (sessionSignal.aborted) return;
-  toast.success("Đã xóa giao dịch khỏi đám mây.");
+  showSuccess("Đã xóa giao dịch khỏi đám mây.");
 }
 
 async function handleViewReceipt(path) {
@@ -793,12 +774,25 @@ async function handleViewReceipt(path) {
   if (sessionSignal.aborted) return;
   if (error) {
     console.error("Lỗi mở ảnh hóa đơn:", error);
-    toast.error("Không thể mở ảnh hóa đơn. Vui lòng thử lại.");
+    showError("Không thể mở ảnh hóa đơn. Vui lòng thử lại.");
     return;
   }
 
+  let signedUrl;
+  try {
+    signedUrl = new URL(data.signedUrl);
+  } catch {
+    showError("Liên kết hóa đơn không hợp lệ.");
+    return;
+  }
+  const storageOrigin = new URL(import.meta.env.VITE_SUPABASE_URL).origin;
+  if (signedUrl.origin !== storageOrigin ||
+      !signedUrl.pathname.startsWith(`/storage/v1/object/sign/${RECEIPTS_BUCKET}/`)) {
+    showError("Liên kết hóa đơn không hợp lệ.");
+    return;
+  }
   const receiptLink = document.createElement("a");
-  receiptLink.href = data.signedUrl;
+  receiptLink.href = signedUrl.href;
   receiptLink.target = "_blank";
   receiptLink.rel = "noopener noreferrer";
   receiptLink.click();
@@ -823,7 +817,7 @@ async function handleExportTransactions() {
     await exportTransactionsToExcel(filteredTransactions, sessionSignal);
   } catch (error) {
     console.error("Lỗi xuất Excel:", error);
-    if (!sessionSignal.aborted) toast.error("Không thể xuất file Excel. Vui lòng thử lại.");
+    if (!sessionSignal.aborted) showError("Không thể xuất file Excel. Vui lòng thử lại.");
   } finally {
     setIsExporting(false);
   }
@@ -835,12 +829,12 @@ async function handleSaveBudget() {
   const budgetAmount = parseCurrencyInput(budgetInput);
 
   if (!selectedMonth) {
-    toast.error("Bạn cần chọn tháng trước khi lưu ngân sách.");
+    showError("Bạn cần chọn tháng trước khi lưu ngân sách.");
     return;
   }
 
-  if (!budgetAmount || budgetAmount <= 0) {
-    toast.error("Ngân sách phải lớn hơn 0.");
+  if (!Number.isSafeInteger(budgetAmount) || budgetAmount <= 0) {
+    showError("Ngân sách phải là số nguyên dương hợp lệ.");
     return;
   }
 
@@ -863,35 +857,28 @@ async function handleSaveBudget() {
   if (sessionSignal.aborted || version !== monthVersion.current) return;
   if (error) {
     console.error("Lỗi lưu ngân sách:", error);
-    toast.error("Lỗi kết nối máy chủ, không thể lưu ngân sách.");
+    showError("Lỗi kết nối máy chủ, không thể lưu ngân sách.");
     return;
   }
 
   setMonthlyBudgetLimit(Number(data.amount));
   setBudgetInput(String(Number(data.amount)));
   setIsBudgetSetupRequired(false);
-  toast.success("Đã lưu ngân sách tháng lên đám mây.");
+  showSuccess("Đã lưu ngân sách tháng lên đám mây.");
 }
 
   return (
     <div className="app-layout">
-<Toaster
-  position="top-right"
-  toastOptions={{ duration: 3500, style: { borderRadius: "12px", maxWidth: "420px" } }}
-/>
 <Sidebar
-  userEmail={user.email}
-  onLogout={handleLogout}
   onNavigate={handleSidebarNavigate}
   activeSection={activeSection}
 />
 
       <main className="main-content">
         <header className="journal-head">
-          <span className="journal-wordmark"><span aria-hidden="true">▤</span>MoneyFlow</span>
-          <button type="button" onClick={handleLogout} aria-label="Đăng xuất" title="Đăng xuất">
-            {(user.email || "M")[0].toUpperCase()}
-          </button>
+          <Brand className="journal-mobile-brand" subtitle="" />
+          <h1 className="journal-page-title">{sectionTitles[activeSection]}</h1>
+          <AccountMenu email={user.email} onLogout={handleLogout} isSigningOut={isSigningOut} />
         </header>
         <div className="journal-toolbar">
 <select
@@ -913,8 +900,15 @@ async function handleSaveBudget() {
 
           {activeSection !== "overview" && <button type="button" className="primary-button" onClick={() => startTransaction("manual")}>+ Thêm giao dịch</button>}
         </div>
+        {notice && (
+          <div className={notice.error ? "dashboard-notice is-error" : "dashboard-notice"}>
+            <p role={notice.error ? "alert" : "status"}>{notice.message}</p>
+            <button type="button" aria-label="Đóng thông báo" onClick={() => setNotice(null)}>×</button>
+          </div>
+        )}
         {activeSection === "overview" && (
           <JournalOverview transactions={selectedMonthTransactions} expense={selectedMonthExpense}
+            income={selectedMonthIncome} balance={selectedMonthBalance}
             limit={monthlyBudgetLimit} percent={selectedMonthBudgetPercent}
             loading={isTransactionsLoading} budgetLoading={isBudgetLoading}
             onBudget={() => handleSidebarNavigate("budget")} onScan={startScan}

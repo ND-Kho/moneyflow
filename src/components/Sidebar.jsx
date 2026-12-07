@@ -7,10 +7,10 @@ const menuItems = [
   { id: "statistics", icon: "statistics", label: "Thống kê" },
 ];
 
-function Sidebar({ userEmail, onLogout, onNavigate, activeSection }) {
+function Sidebar({ onNavigate, activeSection }) {
   return (
     <aside className="sidebar">
-      <Brand className="sidebar-brand" />
+      <Brand subtitle="" className="sidebar-brand" />
 
       <nav className="sidebar-nav" aria-label="Điều hướng chính">
         {menuItems.map((item) => (
@@ -28,13 +28,6 @@ function Sidebar({ userEmail, onLogout, onNavigate, activeSection }) {
 
       </nav>
 
-      <div className="sidebar-user">
-        <p>{userEmail}</p>
-
-        <button type="button" onClick={onLogout}>
-          Đăng xuất
-        </button>
-      </div>
     </aside>
   );
 }
