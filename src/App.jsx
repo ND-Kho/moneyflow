@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import JournalOverview from "./components/JournalOverview";
 import AccountMenu from "./components/AccountMenu";
 import "./App.css";
@@ -527,11 +526,6 @@ function startTransaction(mode, item = null) {
   setIsFormOpen(true);
 }
 
-function startScan() {
-  flushSync(() => startTransaction("scan"));
-  document.getElementById("receipt-file")?.click();
-}
-
 function closeForm() {
   setFormMode("manual");
   setRepeatDraft(null);
@@ -911,7 +905,7 @@ async function handleSaveBudget() {
             income={selectedMonthIncome} balance={selectedMonthBalance}
             limit={monthlyBudgetLimit} percent={selectedMonthBudgetPercent}
             loading={isTransactionsLoading} budgetLoading={isBudgetLoading}
-            onBudget={() => handleSidebarNavigate("budget")} onScan={startScan}
+            onBudget={() => handleSidebarNavigate("budget")} onScan={() => startTransaction("scan")}
             onManual={() => startTransaction("manual")}
             onRepeat={(item) => startTransaction("repeat", item)}
             onShowAll={() => handleSidebarNavigate("transactions")} />

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import ReceiptCamera from "./ReceiptCamera";
 import { supabase } from "../lib/supabase";
 import {
   formatCurrencyInput,
@@ -11,6 +12,7 @@ import { getTodayKey, isValidDate } from "../utils/dates";
 const MAX_TITLE_LENGTH = 100;
 const MAX_NOTE_LENGTH = 500;
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
+const MAX_OCR_RECEIPT_SIZE = 4 * 1024 * 1024;
 const ALLOWED_RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 const expenseCategories = [
@@ -85,6 +87,7 @@ function TransactionForm({
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [receiptFile, setReceiptFile] = useState(null);
+  const [isCameraOpen, setIsCameraOpen] = useState(mode === "scan");
   const [removeReceipt, setRemoveReceipt] = useState(false);
   const [isOcrLoading, setIsOcrLoading] = useState(false);
   const [ocrResult, setOcrResult] = useState(null);
@@ -96,6 +99,8 @@ function TransactionForm({
   );
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState("");
   const receiptInputRef = useRef(null);
+  const closeButtonRef = useRef(null);
+  const ocrRequestRef = useRef(null);
   const amountInputRef = useRef(null);
   const modalRef = useRef(null);
   const titleInputRef = useRef(null);
@@ -106,19 +111,21 @@ function TransactionForm({
     form.type === "income" ? incomeCategories : expenseCategories;
   const ocrStatus = getOcrConfidenceStatus(ocrConfidence);
 
+  useEffect(() => () => ocrRequestRef.current?.abort(), []);
+
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
 
   useEffect(() => {
-    isBusyRef.current = isSubmitting || isOcrLoading;
-  }, [isSubmitting, isOcrLoading]);
+    isBusyRef.current = isSubmitting || (isOcrLoading && mode !== "scan");
+  }, [isSubmitting, isOcrLoading, mode]);
 
   useEffect(() => {
     const previouslyFocusedElement = document.activeElement;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    if (mode === "scan") receiptInputRef.current?.focus();
+    if (mode === "scan") closeButtonRef.current?.focus();
     else if (mode === "repeat") amountInputRef.current?.focus();
     else titleInputRef.current?.focus();
 
@@ -133,7 +140,7 @@ function TransactionForm({
       }
 
       const focusableElements = modalRef.current.querySelectorAll(
-        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        'button:not([disabled]), input:not([disabled]):not([hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
       );
       const firstElement = focusableElements[0];
       const lastElement = focusableElements[focusableElements.length - 1];
@@ -202,31 +209,25 @@ function TransactionForm({
   }
 
   function handleReceiptChange(event) {
-    const [file] = event.target.files;
+    const [file] = event.currentTarget.files;
+    if (file && !selectReceipt(file)) event.currentTarget.value = "";
+  }
 
-    if (!file) {
-      setReceiptFile(null);
-      return;
-    }
-
+  function selectReceipt(file) {
     if (!ALLOWED_RECEIPT_TYPES.includes(file.type)) {
       setErrors((currentErrors) => ({
         ...currentErrors,
         receipt: "Chỉ chấp nhận ảnh JPG, PNG hoặc WebP.",
       }));
-      setReceiptFile(null);
-      event.target.value = "";
-      return;
+      return false;
     }
 
-    if (!file.size || file.size > (mode === "scan" ? 4 * 1024 * 1024 : MAX_RECEIPT_SIZE)) {
+    if (!file.size || file.size > (mode === "scan" ? MAX_OCR_RECEIPT_SIZE : MAX_RECEIPT_SIZE)) {
       setErrors((currentErrors) => ({
         ...currentErrors,
-        receipt: mode === "scan" ? "Vui lòng chọn ảnh từ 1 byte đến 4 MB để quét." : "Vui lòng chọn ảnh từ 1 byte đến 5 MB.",
+        receipt: mode === "scan" ? "Vui lòng chọn ảnh hợp lệ, tối đa 4 MB để quét." : "Vui lòng chọn ảnh hợp lệ, tối đa 5 MB.",
       }));
-      setReceiptFile(null);
-      event.target.value = "";
-      return;
+      return false;
     }
 
     setReceiptFile(file);
@@ -239,9 +240,12 @@ function TransactionForm({
       receipt: "",
     }));
     if (mode === "scan") {
+      setIsCameraOpen(false);
+      closeButtonRef.current?.focus();
       setForm({ type: "expense", title: "", amount: "", category: "Ăn uống", date: getTodayKey(), note: "" });
       void handleOcrReceipt(file);
     }
+    return true;
   }
 
   function clearSelectedReceipt() {
@@ -256,10 +260,12 @@ function TransactionForm({
   }
 
   async function handleOcrReceipt(file) {
-    if (!file || isOcrLoading) {
+    if (!file || ocrRequestRef.current) {
       return;
     }
 
+    const controller = new AbortController();
+    ocrRequestRef.current = controller;
     setIsOcrLoading(true);
     setErrors((currentErrors) => ({
       ...currentErrors,
@@ -269,10 +275,13 @@ function TransactionForm({
 
     try {
       const imageDataUrl = await readFileAsDataUrl(file);
+      if (controller.signal.aborted) return;
       const { data, error } = await supabase.functions.invoke("ocr-receipt", {
         body: { image_data_url: imageDataUrl },
+        signal: controller.signal,
       });
 
+      if (controller.signal.aborted) return;
       if (error) {
         let errorMessage = error.message;
 
@@ -337,6 +346,7 @@ function TransactionForm({
       );
       setOcrProcessedAt(new Date().toISOString());
     } catch (error) {
+      if (controller.signal.aborted) return;
       console.error("Lỗi OCR hóa đơn:", error);
       setErrors((currentErrors) => ({
         ...currentErrors,
@@ -344,7 +354,8 @@ function TransactionForm({
           error.message || "Không thể đọc hóa đơn. Vui lòng thử lại.",
       }));
     } finally {
-      setIsOcrLoading(false);
+      ocrRequestRef.current = null;
+      if (!controller.signal.aborted) setIsOcrLoading(false);
     }
   }
 
@@ -437,30 +448,38 @@ function TransactionForm({
       >
         <div className="modal-header">
           <div>
-            <p className="page-label">
-              {isEditing ? "CHỈNH SỬA GIAO DỊCH" : "GIAO DỊCH MỚI"}
-            </p>
+            {mode !== "scan" && (
+              <p className="page-label">{isEditing ? "CHỈNH SỬA GIAO DỊCH" : "GIAO DỊCH MỚI"}</p>
+            )}
 
             <h2 id="transaction-modal-title">
               {isEditing
                 ? "Cập nhật thông tin giao dịch"
-                : mode === "scan" ? "Quét hóa đơn"
+                : mode === "scan" ? (isCameraOpen ? "Quét hóa đơn" : "Kiểm tra hóa đơn")
                 : mode === "repeat" ? "Ghi lại hôm nay" : "Thêm khoản thu hoặc chi"}
             </h2>
           </div>
 
           <button
             className="close-button"
+            ref={closeButtonRef}
             type="button"
             onClick={onClose}
-            disabled={isSubmitting || isOcrLoading}
+            disabled={isSubmitting || (isOcrLoading && mode !== "scan")}
             aria-label="Đóng form"
           >
             ×
           </button>
         </div>
 
-        <form className={mode === "scan" && !ocrResult ? "transaction-form scan-first" : "transaction-form"} onSubmit={handleSubmit}>
+        {isCameraOpen ? (
+          <ReceiptCamera accept={ALLOWED_RECEIPT_TYPES.join(",")} fileError={errors.receipt} onSelect={selectReceipt} />
+        ) : mode === "scan" && isOcrLoading ? (
+          <div className="receipt-reading" role="status">
+            {receiptPreviewUrl && <img src={receiptPreviewUrl} alt="Ảnh hóa đơn đang đọc" />}
+            <p>Đang đọc hóa đơn…</p>
+          </div>
+        ) : <form className={mode === "scan" && !ocrResult ? "transaction-form scan-first" : "transaction-form"} onSubmit={handleSubmit}>
           <div className="type-switch">
             <button
               className={form.type === "expense" ? "selected expense" : ""}
@@ -582,6 +601,14 @@ function TransactionForm({
               onChange={handleReceiptChange}
               aria-describedby="receipt-hint"
             />
+            {mode === "scan" && (
+              <button className="secondary-button" type="button" disabled={isSubmitting || isOcrLoading}
+                onClick={() => {
+                  setErrors((currentErrors) => ({ ...currentErrors, receipt: "" }));
+                  setIsCameraOpen(true);
+                  closeButtonRef.current?.focus();
+                }}>Mở camera</button>
+            )}
             <span className="field-hint receipt-hint" id="receipt-hint">
               {mode === "scan" ? "Chọn ảnh để đọc tự động • Tối đa 4 MB" : "Không bắt buộc • JPG, PNG hoặc WebP • Tối đa 5 MB"}
             </span>
@@ -620,7 +647,7 @@ function TransactionForm({
             {ocrResult && (
               <div className={`ocr-result ${ocrStatus.className}`} role="status">
                 <strong>
-                  OCR đã điền dữ liệu • {ocrStatus.label}
+                  {mode === "scan" ? "Kiểm tra thông tin trước khi lưu" : `OCR đã điền dữ liệu • ${ocrStatus.label}`}
                   {ocrConfidence !== null
                     ? ` • Tin cậy ${Math.round(ocrConfidence * 100)}%`
                     : ""}
@@ -680,10 +707,10 @@ function TransactionForm({
                 ? "Đang lưu..."
                 : isEditing
                 ? "Lưu thay đổi"
-                : "Lưu giao dịch"}
+                : mode === "scan" ? "Xác nhận và lưu" : "Lưu giao dịch"}
             </button>
           </div>
-        </form>
+        </form>}
       </section>
     </div>
   );

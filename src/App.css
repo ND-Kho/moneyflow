@@ -2396,3 +2396,87 @@ table tbody tr:hover {
   .journal-head .journal-mobile-brand .moneyflow-brand-mark { width: 28px; height: 28px; }
   .journal-empty { min-height: 120px; }
 }
+
+.receipt-camera {
+  display: grid;
+  gap: 12px;
+  padding: 18px 24px 24px;
+}
+
+.receipt-camera-view {
+  display: grid;
+  place-items: center;
+  min-height: min(230px, 38dvh);
+  overflow: hidden;
+  border-radius: 14px;
+  background: #13271d;
+  color: #fff;
+  text-align: center;
+}
+
+.receipt-camera-view:not(.is-ready) .receipt-camera-frame {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.receipt-camera-frame {
+  position: relative;
+  max-width: 100%;
+}
+
+.receipt-camera video {
+  display: block;
+  max-width: 100%;
+  max-height: 53dvh;
+  object-fit: contain;
+}
+
+.receipt-camera-guide {
+  position: absolute;
+  inset: 9% 15%;
+  border: 2px solid #e8faee;
+  border-radius: 12px;
+  pointer-events: none;
+}
+
+.receipt-camera-hint {
+  color: var(--journal-muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.receipt-camera-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.receipt-camera-actions button {
+  display: inline-flex;
+  flex: 1 1 130px;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.receipt-camera-actions button:disabled {
+  cursor: default;
+  opacity: .65;
+}
+
+.receipt-reading {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+  color: var(--journal-muted);
+}
+
+.receipt-reading img {
+  max-width: 100%;
+  max-height: 48dvh;
+  object-fit: contain;
+  border-radius: 10px;
+}
