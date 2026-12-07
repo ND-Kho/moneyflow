@@ -7,6 +7,8 @@ const corsHeaders = {
 };
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_REQUEST_BYTES = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 1024;
+const AZURE_TIMEOUT_MS = 25_000;
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const AZURE_API_VERSION = "2024-11-30";
 const MAX_POLL_ATTEMPTS = 20;
@@ -38,11 +40,36 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+async function readImageRequest(request: Request): Promise<unknown> {
+  const reader = request.body?.getReader();
+  if (!reader) throw new SyntaxError("Missing request body");
+
+  let bytes = 0;
+  const decoder = new TextDecoder();
+  const parts: string[] = [];
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_REQUEST_BYTES) {
+        await reader.cancel();
+        throw new RangeError("Request body exceeds limit");
+      }
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    parts.push(decoder.decode());
+    return JSON.parse(parts.join(""));
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 function normalizeEndpoint(endpoint: string) {
   return endpoint.trim().replace(/\/+$/, "");
 }
 
-function decodeBase64(value: string) {
+function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
   const binary = atob(value);
   const bytes = new Uint8Array(binary.length);
 
@@ -233,36 +260,45 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "Phiên đăng nhập không hợp lệ." }, 401);
   }
 
-  let body: { image_data_url?: unknown };
+  if (Number(request.headers.get("content-length")) > MAX_REQUEST_BYTES) {
+    return jsonResponse({ error: "Yêu cầu quét hóa đơn vượt quá dung lượng cho phép." }, 413);
+  }
 
+  let body: unknown;
   try {
-    body = await request.json();
-  } catch {
+    body = await readImageRequest(request);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return jsonResponse({ error: "Yêu cầu quét hóa đơn vượt quá dung lượng cho phép." }, 413);
+    }
     return jsonResponse({ error: "Dữ liệu gửi lên không hợp lệ." }, 400);
   }
 
-  if (typeof body.image_data_url !== "string") {
+  if (typeof body !== "object" || body === null ||
+      !("image_data_url" in body) || typeof body.image_data_url !== "string") {
     return jsonResponse({ error: "Thiếu ảnh hóa đơn." }, 400);
   }
 
   const imageMatch = body.image_data_url.match(
-    /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/
+    /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/
   );
 
   if (!imageMatch || !ALLOWED_MIME_TYPES.includes(imageMatch[1])) {
     return jsonResponse({ error: "Chỉ chấp nhận ảnh JPG, PNG hoặc WebP." }, 400);
   }
 
-  const estimatedBytes = Math.floor((imageMatch[2].length * 3) / 4);
+  const base64 = imageMatch[2];
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  const estimatedBytes = Math.floor((base64.length - padding) * 3 / 4);
 
   if (estimatedBytes <= 0 || estimatedBytes > MAX_IMAGE_BYTES) {
     return jsonResponse({ error: "Ảnh dùng OCR không được vượt quá 4 MB trên gói Azure F0." }, 400);
   }
 
-  let imageBytes: Uint8Array;
+  let imageBytes: Uint8Array<ArrayBuffer>;
 
   try {
-    imageBytes = decodeBase64(imageMatch[2]);
+    imageBytes = decodeBase64(base64);
   } catch {
     return jsonResponse({ error: "Dữ liệu ảnh không phải Base64 hợp lệ." }, 400);
   }
@@ -273,53 +309,65 @@ Deno.serve(async (request) => {
 
   const normalizedAzureEndpoint = normalizeEndpoint(azureEndpoint);
   const analyzeUrl = `${normalizedAzureEndpoint}/documentintelligence/documentModels/prebuilt-receipt:analyze?api-version=${AZURE_API_VERSION}`;
-  const analyzeResponse = await fetch(analyzeUrl, {
-    method: "POST",
-    headers: {
-      "Ocp-Apim-Subscription-Key": azureApiKey,
-      "Content-Type": imageMatch[1],
-    },
-    body: imageBytes,
-  });
-
-  if (!analyzeResponse.ok) {
-    console.error("Azure OCR analyze error:", analyzeResponse.status, await analyzeResponse.text());
-    return jsonResponse({ error: azureErrorMessage(analyzeResponse.status) }, 502);
-  }
-
-  const operationLocation = analyzeResponse.headers.get("operation-location");
-
-  if (
-    !operationLocation ||
-    !isTrustedOperationLocation(operationLocation, normalizedAzureEndpoint)
-  ) {
-    return jsonResponse({ error: "Azure OCR không trả về mã theo dõi kết quả." }, 502);
-  }
-
   let analyzeResult: Record<string, unknown> | null = null;
-
-  for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
-    await wait(attempt < 4 ? 500 : 1000);
-    const resultResponse = await fetch(operationLocation, {
-      headers: { "Ocp-Apim-Subscription-Key": azureApiKey },
+  const azureSignal = AbortSignal.timeout(AZURE_TIMEOUT_MS);
+  try {
+    const analyzeResponse = await fetch(analyzeUrl, {
+      method: "POST",
+      redirect: "error",
+      signal: azureSignal,
+      headers: {
+        "Ocp-Apim-Subscription-Key": azureApiKey,
+        "Content-Type": imageMatch[1],
+      },
+      body: imageBytes,
     });
 
-    if (!resultResponse.ok) {
-      console.error("Azure OCR result error:", resultResponse.status, await resultResponse.text());
-      return jsonResponse({ error: azureErrorMessage(resultResponse.status) }, 502);
+    if (!analyzeResponse.ok) {
+      console.error("Azure OCR analyze error:", analyzeResponse.status, analyzeResponse.statusText);
+      return jsonResponse({ error: azureErrorMessage(analyzeResponse.status) }, 502);
     }
 
-    const result = await resultResponse.json();
+    const operationLocation = analyzeResponse.headers.get("operation-location");
 
-    if (result.status === "succeeded") {
-      analyzeResult = result;
-      break;
+    if (
+      !operationLocation ||
+      !isTrustedOperationLocation(operationLocation, normalizedAzureEndpoint)
+    ) {
+      return jsonResponse({ error: "Azure OCR không trả về mã theo dõi kết quả." }, 502);
     }
 
-    if (result.status === "failed") {
-      console.error("Azure OCR processing failed:", result.error);
-      return jsonResponse({ error: "Azure OCR không thể xử lý hóa đơn này." }, 502);
+    for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
+      await wait(attempt < 4 ? 500 : 1000);
+      const resultResponse = await fetch(operationLocation, {
+        headers: { "Ocp-Apim-Subscription-Key": azureApiKey },
+        redirect: "error",
+        signal: azureSignal,
+      });
+
+      if (!resultResponse.ok) {
+        console.error("Azure OCR result error:", resultResponse.status, resultResponse.statusText);
+        return jsonResponse({ error: azureErrorMessage(resultResponse.status) }, 502);
+      }
+
+      const result = await resultResponse.json();
+
+      if (result.status === "succeeded") {
+        analyzeResult = result;
+        break;
+      }
+
+      if (result.status === "failed") {
+        console.error("Azure OCR processing failed.");
+        return jsonResponse({ error: "Azure OCR không thể xử lý hóa đơn này." }, 502);
+      }
     }
+
+  } catch {
+    const status = azureSignal.aborted ? 504 : 502;
+    return jsonResponse({ error: status === 504
+      ? "Azure OCR xử lý quá lâu. Vui lòng thử lại."
+      : "Không thể kết nối dịch vụ OCR. Vui lòng thử lại." }, status);
   }
 
   if (!analyzeResult) {

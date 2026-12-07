@@ -60,7 +60,7 @@ function AuthPage({ recoveryMode = false, onRecoveryComplete }) {
       return;
     }
 
-    if (isRecoveryMode && password !== form.confirmPassword) {
+    if ((isRegisterMode || isRecoveryMode) && password !== form.confirmPassword) {
       setErrorMessage("Mật khẩu xác nhận không khớp.");
       return;
     }
@@ -187,9 +187,9 @@ function AuthPage({ recoveryMode = false, onRecoveryComplete }) {
           </span>
         </label>
 
-        {isRecoveryMode && (
+        {(isRegisterMode || isRecoveryMode) && (
           <label htmlFor="auth-confirm-password">
-            Xác nhận mật khẩu
+            Nhập lại mật khẩu
             <input
               id="auth-confirm-password"
               name="confirmPassword"

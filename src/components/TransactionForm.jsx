@@ -300,7 +300,8 @@ function TransactionForm({
       const nextCategory = validCategories.includes(receipt.suggested_category)
         ? receipt.suggested_category
         : "Khác";
-      const nextAmount = Number(receipt.amount);
+      const nextAmount = Math.round(Number(receipt.amount));
+      const hasValidAmount = Number.isSafeInteger(nextAmount) && nextAmount > 0;
 
       setForm((currentForm) => ({
         ...currentForm,
@@ -311,8 +312,8 @@ function TransactionForm({
             ? receipt.merchant.trim().slice(0, MAX_TITLE_LENGTH)
             : mode === "scan" ? "" : currentForm.title,
         amount:
-          Number.isFinite(nextAmount) && nextAmount > 0
-            ? String(Math.round(nextAmount))
+          hasValidAmount
+            ? String(nextAmount)
             : mode === "scan" ? "" : currentForm.amount,
         date: isValidDate(receipt.transaction_date)
           ? receipt.transaction_date
@@ -324,7 +325,7 @@ function TransactionForm({
       }));
       if (mode === "scan") {
         window.requestAnimationFrame(() => {
-          const field = nextAmount > 0 ? titleInputRef.current : amountInputRef.current;
+          const field = hasValidAmount ? titleInputRef.current : amountInputRef.current;
           field?.focus();
         });
       }
@@ -360,8 +361,8 @@ function TransactionForm({
       nextErrors.title = `Nội dung không được vượt quá ${MAX_TITLE_LENGTH} ký tự.`;
     }
 
-    if (!Number.isFinite(amount) || amount <= 0) {
-      nextErrors.amount = "Số tiền phải là một số lớn hơn 0.";
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      nextErrors.amount = "Số tiền phải là số nguyên dương hợp lệ.";
     }
 
     if (!isValidDate(form.date)) {

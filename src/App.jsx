@@ -486,25 +486,15 @@ const monthlyData = useMemo(
   [selectedMonth, transactions]
 );
 
-const expenseCategoryData = useMemo(
-  () =>
-    Object.values(
-      dashboardTransactions
-        .filter((transaction) => transaction.type === "expense")
-        .reduce((result, transaction) => {
-          if (!result[transaction.category]) {
-            result[transaction.category] = {
-              name: transaction.category,
-              value: 0,
-            };
-          }
-
-          result[transaction.category].value += Number(transaction.amount);
-          return result;
-        }, {})
-    ),
-  [dashboardTransactions]
-);
+const expenseCategoryData = useMemo(() => {
+  const totalsByCategory = new Map();
+  for (const { type, category, amount } of dashboardTransactions) {
+    if (type === "expense") {
+      totalsByCategory.set(category, (totalsByCategory.get(category) ?? 0) + Number(amount));
+    }
+  }
+  return Array.from(totalsByCategory, ([name, value]) => ({ name, value }));
+}, [dashboardTransactions]);
 
 const categories = useMemo(
   () =>
@@ -788,8 +778,21 @@ async function handleViewReceipt(path) {
     return;
   }
 
+  let signedUrl;
+  try {
+    signedUrl = new URL(data.signedUrl);
+  } catch {
+    showError("Liên kết hóa đơn không hợp lệ.");
+    return;
+  }
+  const storageOrigin = new URL(import.meta.env.VITE_SUPABASE_URL).origin;
+  if (signedUrl.origin !== storageOrigin ||
+      !signedUrl.pathname.startsWith(`/storage/v1/object/sign/${RECEIPTS_BUCKET}/`)) {
+    showError("Liên kết hóa đơn không hợp lệ.");
+    return;
+  }
   const receiptLink = document.createElement("a");
-  receiptLink.href = data.signedUrl;
+  receiptLink.href = signedUrl.href;
   receiptLink.target = "_blank";
   receiptLink.rel = "noopener noreferrer";
   receiptLink.click();
@@ -830,8 +833,8 @@ async function handleSaveBudget() {
     return;
   }
 
-  if (!budgetAmount || budgetAmount <= 0) {
-    showError("Ngân sách phải lớn hơn 0.");
+  if (!Number.isSafeInteger(budgetAmount) || budgetAmount <= 0) {
+    showError("Ngân sách phải là số nguyên dương hợp lệ.");
     return;
   }
 

@@ -10,7 +10,7 @@ export function isValidTransaction(transaction) {
     title.length > 0 &&
     title.length <= 100 &&
     note.length <= 500 &&
-    Number.isFinite(amount) &&
+    Number.isSafeInteger(amount) &&
     amount > 0 &&
     /^(income|expense)$/.test(transaction.type) &&
     Boolean(transaction.category) &&
