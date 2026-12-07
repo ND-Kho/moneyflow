@@ -11,6 +11,7 @@ import { getTodayKey, isValidDate } from "../utils/dates";
 
 const MAX_TITLE_LENGTH = 100;
 const MAX_NOTE_LENGTH = 500;
+const MAX_OTHER_CATEGORY_LENGTH = 60;
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
 const MAX_OCR_RECEIPT_SIZE = 4 * 1024 * 1024;
 const ALLOWED_RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -56,6 +57,13 @@ function readFileAsDataUrl(file) {
   });
 }
 
+function categoryFields(type, category) {
+  const categories = type === "income" ? incomeCategories : expenseCategories;
+  return categories.includes(category)
+    ? { category, otherCategory: "" }
+    : { category: "Khác", otherCategory: category || "" };
+}
+
 function TransactionForm({
   mode = "manual",
   draft,
@@ -69,6 +77,7 @@ function TransactionForm({
     initialTransaction
       ? {
           ...initialTransaction,
+          ...categoryFields(initialTransaction.type, initialTransaction.category),
           title: initialTransaction.title || "",
           amount: String(initialTransaction.amount ?? ""),
           date: initialTransaction.date || getTodayKey(),
@@ -82,6 +91,7 @@ function TransactionForm({
       date: getTodayKey(),
       note: "",
       ...draft,
+      ...categoryFields(draft?.type ?? "expense", draft?.category ?? "Ăn uống"),
         }
   );
   const [errors, setErrors] = useState({});
@@ -175,6 +185,16 @@ function TransactionForm({
     return () => URL.revokeObjectURL(previewUrl);
   }, [receiptFile]);
 
+  useEffect(() => {
+    if (mode !== "scan" || isCameraOpen || isOcrLoading || !ocrResult) return;
+    const amount = Math.round(Number(ocrResult.amount));
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      amountInputRef.current?.focus();
+    } else if (typeof ocrResult.merchant !== "string" || !ocrResult.merchant.trim()) {
+      titleInputRef.current?.focus();
+    }
+  }, [isCameraOpen, isOcrLoading, mode, ocrResult]);
+
   function handleTypeChange(type) {
     const defaultCategory =
       type === "income" ? incomeCategories[0] : expenseCategories[0];
@@ -183,6 +203,7 @@ function TransactionForm({
       ...form,
       type,
       category: defaultCategory,
+      otherCategory: "",
     });
     setErrors((currentErrors) => ({
       ...currentErrors,
@@ -198,6 +219,7 @@ function TransactionForm({
     setForm({
       ...form,
       [name]: nextValue,
+      ...(name === "category" && value !== "Khác" ? { otherCategory: "" } : {}),
     });
 
     if (errors[name]) {
@@ -242,7 +264,7 @@ function TransactionForm({
     if (mode === "scan") {
       setIsCameraOpen(false);
       closeButtonRef.current?.focus();
-      setForm({ type: "expense", title: "", amount: "", category: "Ăn uống", date: getTodayKey(), note: "" });
+      setForm({ type: "expense", title: "", amount: "", category: "Ăn uống", otherCategory: "", date: getTodayKey(), note: "" });
       void handleOcrReceipt(file);
     }
     return true;
@@ -316,6 +338,7 @@ function TransactionForm({
         ...currentForm,
         type: nextType,
         category: nextCategory,
+        otherCategory: "",
         title:
           typeof receipt.merchant === "string" && receipt.merchant.trim()
             ? receipt.merchant.trim().slice(0, MAX_TITLE_LENGTH)
@@ -332,12 +355,6 @@ function TransactionForm({
             ? receipt.note.slice(0, MAX_NOTE_LENGTH)
             : currentForm.note,
       }));
-      if (mode === "scan") {
-        window.requestAnimationFrame(() => {
-          const field = hasValidAmount ? titleInputRef.current : amountInputRef.current;
-          field?.focus();
-        });
-      }
       setOcrResult(receipt);
       setOcrConfidence(
         Number.isFinite(Number(receipt.confidence))
@@ -382,6 +399,17 @@ function TransactionForm({
       nextErrors.date = "Ngày giao dịch không được ở trong tương lai.";
     }
 
+    const otherCategory = form.otherCategory.trim().normalize("NFC").replace(/\s+/g, " ");
+    const isOther = form.category === "Khác";
+    const isLegacyOther = initialTransaction?.category === "Khác" && initialTransaction.type === form.type;
+    if (isOther && !otherCategory && !isLegacyOther) {
+      nextErrors.otherCategory = "Nhập tên danh mục cụ thể.";
+    } else if (isOther && otherCategory.length > MAX_OTHER_CATEGORY_LENGTH) {
+      nextErrors.otherCategory = `Tên danh mục tối đa ${MAX_OTHER_CATEGORY_LENGTH} ký tự.`;
+    } else if (isOther && otherCategory.toLocaleLowerCase("vi-VN") === "khác") {
+      nextErrors.otherCategory = "Nhập tên cụ thể cho khoản thu hoặc chi này.";
+    }
+
     if (!categories.includes(form.category)) {
       nextErrors.category = "Danh mục không phù hợp với loại giao dịch.";
     }
@@ -404,12 +432,15 @@ function TransactionForm({
     setIsSubmitting(true);
 
     try {
+      const standardName = categories.find((name) => name.toLocaleLowerCase("vi-VN") === otherCategory.toLocaleLowerCase("vi-VN"));
+      const category = isOther ? standardName ?? (otherCategory || "Khác") : form.category;
       const wasSaved = await onSubmit({
         ...form,
+        category,
         title: form.title.trim(),
         note: form.note.trim(),
         amount,
-        icon: categoryIcons[form.category] || "💳",
+        icon: categoryIcons[categories.includes(category) ? category : "Khác"],
         receiptFile,
         removeReceipt,
         receiptOcrConfidence: removeReceipt ? null : ocrConfidence,
@@ -479,7 +510,7 @@ function TransactionForm({
             {receiptPreviewUrl && <img src={receiptPreviewUrl} alt="Ảnh hóa đơn đang đọc" />}
             <p>Đang đọc hóa đơn…</p>
           </div>
-        ) : <form className={mode === "scan" && !ocrResult ? "transaction-form scan-first" : "transaction-form"} onSubmit={handleSubmit}>
+        ) : <form className={mode === "scan" ? `transaction-form scan-review${ocrResult ? "" : " scan-first"}` : "transaction-form"} onSubmit={handleSubmit}>
           <div className="type-switch">
             <button
               className={form.type === "expense" ? "selected expense" : ""}
@@ -571,6 +602,23 @@ function TransactionForm({
               {errors.date && <span className="field-error" id="date-error">{errors.date}</span>}
             </label>
           </div>
+
+          {form.category === "Khác" && (
+            <label>
+              Tên danh mục cụ thể
+              <input
+                name="otherCategory"
+                type="text"
+                value={form.otherCategory}
+                onChange={handleChange}
+                maxLength={MAX_OTHER_CATEGORY_LENGTH}
+                placeholder={form.type === "income" ? "Ví dụ: Bán đồ cũ" : "Ví dụ: Khám sức khỏe"}
+                aria-invalid={Boolean(errors.otherCategory)}
+                aria-describedby={errors.otherCategory ? "other-category-error" : undefined}
+              />
+              {errors.otherCategory && <span className="field-error" id="other-category-error">{errors.otherCategory}</span>}
+            </label>
+          )}
 
           <label>
             Ghi chú

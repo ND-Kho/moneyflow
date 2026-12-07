@@ -2480,3 +2480,72 @@ table tbody tr:hover {
   object-fit: contain;
   border-radius: 10px;
 }
+
+.statistics-report { display: grid; gap: 18px; padding-top: 16px; }
+.statistics-report .summary-grid,
+.statistics-report > .panel { margin-bottom: 0; }
+
+.statistics-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 16px;
+}
+
+.statistics-toolbar label,
+.statistics-category-filter {
+  display: grid;
+  gap: 6px;
+  color: var(--journal-ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.statistics-toolbar select,
+.statistics-category-filter select {
+  min-height: 42px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 7px 12px;
+  background: var(--journal-paper);
+  color: var(--journal-ink);
+  border: 1px solid var(--journal-line);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.statistics-toolbar p { margin: 0 0 10px; color: var(--journal-muted); font-size: 14px; }
+.statistics-table-panel h2 { margin-bottom: 12px; font-size: 18px; }
+.statistics-table-wrapper { overflow-x: auto; }
+.statistics-table { width: 100%; min-width: 350px; border-collapse: collapse; }
+.statistics-report .statistics-table thead { display: table-header-group; }
+.statistics-report .statistics-table tbody { display: table-row-group; }
+.statistics-report .statistics-table tr { display: table-row; }
+.statistics-report .statistics-table th,
+.statistics-report .statistics-table td {
+  display: table-cell;
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--journal-line);
+  color: var(--journal-ink);
+  font-size: 13px;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.statistics-report .statistics-table td::before { content: none; }
+.statistics-report .statistics-table th:first-child { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.statistics-report .pie-chart-layout.empty { display: block; }
+
+.receipt-camera-guide.is-detected { border-color: #75d6a6; }
+
+.scan-review .form-actions {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  margin-inline: -4px;
+  padding: 10px 4px 4px;
+  background: #fff;
+  border-top: 1px solid var(--journal-line);
+}

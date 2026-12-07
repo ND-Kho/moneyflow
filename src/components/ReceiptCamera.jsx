@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import Icon from "./Icon";
+import { findReceiptFrame, isSteadyReceipt } from "../utils/receiptFrame";
 
 const MAX_CAPTURE_DIMENSION = 2400;
 
@@ -13,14 +13,18 @@ function cameraError(error) {
   return "Không thể mở camera. Hãy thử lại hoặc chọn ảnh có sẵn.";
 }
 
-function captureFrame(video) {
-  const scale = Math.min(1, MAX_CAPTURE_DIMENSION / Math.max(video.videoWidth, video.videoHeight));
+function captureFrame(video, frame) {
+  const left = Math.max(0, frame.left - 0.04);
+  const top = Math.max(0, frame.top - 0.04);
+  const width = (Math.min(1, frame.right + 0.04) - left) * video.videoWidth;
+  const height = (Math.min(1, frame.bottom + 0.04) - top) * video.videoHeight;
+  const scale = Math.min(1, MAX_CAPTURE_DIMENSION / Math.max(width, height));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(video.videoWidth * scale);
-  canvas.height = Math.round(video.videoHeight * scale);
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Không thể chụp ảnh trên thiết bị này.");
-  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  context.drawImage(video, left * video.videoWidth, top * video.videoHeight, width, height, 0, 0, canvas.width, canvas.height);
 
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
@@ -33,20 +37,73 @@ function captureFrame(video) {
 export default function ReceiptCamera({ accept, fileError, onSelect }) {
   const videoRef = useRef(null);
   const fileRef = useRef(null);
-  const captureInProgress = useRef(false);
+  const onSelectRef = useRef(onSelect);
+  const [hasReceipt, setHasReceipt] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState("opening");
   const [error, setError] = useState("");
   const [isCapturing, setIsCapturing] = useState(false);
 
   useEffect(() => {
+    onSelectRef.current = onSelect;
+  }, [onSelect]);
+
+  useEffect(() => {
     let active = true;
     let stream;
+    let timer;
+    let previousFrame;
+    let lastAttemptedFrame;
+    let steadyFrames = 0;
+    let capturing = false;
     const video = videoRef.current;
 
     function closeStream() {
+      if (timer) window.clearInterval(timer);
       stream?.getTracks().forEach((track) => track.stop());
       if (video.srcObject === stream) video.srcObject = null;
+    }
+
+    function watchFrames() {
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) {
+        setError("Không thể tự quét trên thiết bị này. Hãy chọn ảnh có sẵn.");
+        return;
+      }
+
+      timer = window.setInterval(async () => {
+        if (!active || capturing || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+        const scale = 144 / Math.max(video.videoWidth, video.videoHeight);
+        const width = Math.max(1, Math.round(video.videoWidth * scale));
+        const height = Math.max(1, Math.round(video.videoHeight * scale));
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+        }
+        context.drawImage(video, 0, 0, width, height);
+        const frame = findReceiptFrame(context.getImageData(0, 0, width, height));
+        steadyFrames = frame ? (isSteadyReceipt(previousFrame, frame) ? steadyFrames + 1 : 1) : 0;
+        previousFrame = frame;
+        setHasReceipt(Boolean(frame));
+        if (!frame) lastAttemptedFrame = null;
+        if (steadyFrames < 5 || isSteadyReceipt(lastAttemptedFrame, frame)) return;
+        lastAttemptedFrame = frame;
+
+        capturing = true;
+        setIsCapturing(true);
+        setError("");
+        try {
+          const file = await captureFrame(video, frame);
+          if (active) onSelectRef.current(file);
+        } catch (error) {
+          if (active) setError(error.message);
+        } finally {
+          if (active) setIsCapturing(false);
+          steadyFrames = 0;
+          capturing = false;
+        }
+      }, 180);
     }
 
     async function openCamera() {
@@ -79,7 +136,10 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
           setStatus("unavailable");
         }, { once: true });
         await video.play();
-        if (active) setStatus("ready");
+        if (active) {
+          setStatus("ready");
+          watchFrames();
+        }
       } catch (error) {
         closeStream();
         if (active) {
@@ -96,34 +156,21 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
     };
   }, [attempt]);
 
-  async function handleCapture() {
-    const video = videoRef.current;
-    if (captureInProgress.current || status !== "ready" || !video?.videoWidth || !video.videoHeight) return;
-    captureInProgress.current = true;
-    setIsCapturing(true);
-    setError("");
-    try {
-      const file = await captureFrame(video);
-      if (videoRef.current === video) onSelect(file);
-    } catch (error) {
-      if (videoRef.current === video) setError(error.message);
-    } finally {
-      captureInProgress.current = false;
-      if (videoRef.current === video) setIsCapturing(false);
-    }
-  }
-
   return (
     <div className="receipt-camera">
       <div className={status === "ready" ? "receipt-camera-view is-ready" : "receipt-camera-view"}>
         <div className="receipt-camera-frame">
           <video ref={videoRef} autoPlay muted playsInline aria-label="Hình ảnh trực tiếp từ camera" />
-          {status === "ready" && <div className="receipt-camera-guide" aria-hidden="true" />}
+          {status === "ready" && <div className={hasReceipt ? "receipt-camera-guide is-detected" : "receipt-camera-guide"} aria-hidden="true" />}
         </div>
         {status === "opening" && <p role="status">Đang mở camera…</p>}
         {status === "unavailable" && <p>Camera không khả dụng</p>}
       </div>
-      {status === "ready" && <p className="receipt-camera-hint">Canh trọn hóa đơn trong khung rồi bấm chụp.</p>}
+      {status === "ready" && (
+        <p className="receipt-camera-hint" role="status">
+          {isCapturing ? "Đang quét hóa đơn…" : hasReceipt ? "Giữ yên hóa đơn…" : "Đưa trọn hóa đơn vào khung để tự quét."}
+        </p>
+      )}
       {(fileError || error) && <p className="field-error" role="alert">{fileError || error}</p>}
       <div className="receipt-camera-actions">
         <input ref={fileRef} type="file" accept={accept} hidden
@@ -132,18 +179,12 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
             event.currentTarget.value = "";
             if (file) onSelect(file);
           }} />
-        {status === "unavailable" ? (
+        {status === "unavailable" && (
           <button className="secondary-button" type="button" onClick={() => {
             setError("");
             setStatus("opening");
             setAttempt((value) => value + 1);
           }}>Mở lại camera</button>
-        ) : (
-          <button className="primary-button" type="button" onClick={handleCapture}
-            disabled={status !== "ready" || isCapturing}>
-            <Icon name="scan" size={18} />
-            {isCapturing ? "Đang chụp…" : "Chụp hóa đơn"}
-          </button>
         )}
         <button className="secondary-button" type="button" disabled={isCapturing}
           onClick={() => fileRef.current?.click()}>Chọn ảnh có sẵn</button>

@@ -12,7 +12,7 @@ function SummaryCard({ title, value, description, type }) {
       </div>
 
       <h3>{value}</h3>
-      <span>{description}</span>
+      {description && <span>{description}</span>}
     </article>
   );
 }
