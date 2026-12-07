@@ -27,8 +27,7 @@ function getYAxisMaximum(data) {
     ...data.flatMap((item) => [Number(item.income) || 0, Number(item.expense) || 0])
   );
 
-  if (highestValue <= 1000000) return 1000000;
-  if (highestValue <= 10000000) return 10000000;
+  if (!highestValue) return 10000;
 
   const magnitude = 10 ** Math.floor(Math.log10(highestValue));
   const normalized = highestValue / magnitude;
@@ -47,7 +46,7 @@ function formatYAxisTick(value) {
   return new Intl.NumberFormat("vi-VN").format(value);
 }
 
-export function MonthlyBarChart({ data, isLoading = false }) {
+export function CashflowBarChart({ data, isLoading = false }) {
   const yAxisMaximum = getYAxisMaximum(data);
   const ticks = Array.from({ length: 5 }, (_, index) => (yAxisMaximum / 4) * index);
 
@@ -55,15 +54,14 @@ export function MonthlyBarChart({ data, isLoading = false }) {
     <article className="panel">
       <div className="panel-header">
         <div>
-          <h2>Thu chi theo tháng</h2>
-          <p>So sánh dòng tiền trong 6 tháng gần nhất</p>
+          <h2>Thu nhập và chi tiêu</h2>
         </div>
       </div>
 
       <div
         className="chart-box"
         role="img"
-        aria-label="Biểu đồ cột thu nhập và chi tiêu trong sáu tháng gần nhất"
+        aria-label="Biểu đồ cột thu nhập và chi tiêu trong kỳ"
       >
         {isLoading ? (
           <div className="chart-skeleton skeleton-block" aria-label="Đang tải biểu đồ"></div>
@@ -73,7 +71,7 @@ export function MonthlyBarChart({ data, isLoading = false }) {
             margin={{ top: 10, right: 12, left: 8, bottom: 0 }}
           >
             <CartesianGrid strokeDasharray="3 3" vertical={false} />
-            <XAxis dataKey="month" />
+            <XAxis dataKey="label" minTickGap={8} tick={{ fontSize: 11 }} />
             <YAxis
               domain={[0, yAxisMaximum]}
               ticks={ticks}
@@ -103,30 +101,29 @@ export function MonthlyBarChart({ data, isLoading = false }) {
   );
 }
 
-export function ExpensePieChart({ data }) {
+export function CategoryPieChart({ data, type }) {
+  const title = type === "income" ? "Thu nhập theo danh mục" : "Chi tiêu theo danh mục";
   const hasData = data.length > 0;
 
   return (
     <article className="panel expense-chart-panel">
       <div className="panel-header">
         <div>
-          <h2>Cơ cấu chi tiêu</h2>
-          <p>Phân loại các khoản chi trong tháng hiện tại</p>
+          <h2>{title}</h2>
         </div>
       </div>
 
       <div
         className={`pie-chart-layout ${hasData ? "" : "empty"}`}
         role="img"
-        aria-label="Biểu đồ cơ cấu chi tiêu theo danh mục"
+        aria-label={title}
       >
         {!hasData && (
           <div className="chart-empty-state">
-            <strong>Chưa có khoản chi trong kỳ này</strong>
-            <p>Thêm giao dịch để xem cơ cấu chi tiêu theo danh mục.</p>
+            <strong>Kỳ này chưa có {type === "income" ? "khoản thu" : "khoản chi"}.</strong>
           </div>
         )}
-        <div className="pie-chart-box">
+        {hasData && <div className="pie-chart-box">
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               {hasData && <Pie
@@ -148,9 +145,9 @@ export function ExpensePieChart({ data }) {
               <Tooltip formatter={(value) => formatCurrency(value)} />
             </PieChart>
           </ResponsiveContainer>
-        </div>
+        </div>}
 
-        <div className="expense-legend">
+        {hasData && <div className="expense-legend">
           {data.map((item, index) => (
             <div className="expense-legend-item" key={item.name}>
               <span
@@ -166,7 +163,7 @@ export function ExpensePieChart({ data }) {
               </div>
             </div>
           ))}
-        </div>
+        </div>}
       </div>
     </article>
   );

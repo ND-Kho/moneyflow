@@ -2396,3 +2396,156 @@ table tbody tr:hover {
   .journal-head .journal-mobile-brand .moneyflow-brand-mark { width: 28px; height: 28px; }
   .journal-empty { min-height: 120px; }
 }
+
+.receipt-camera {
+  display: grid;
+  gap: 12px;
+  padding: 18px 24px 24px;
+}
+
+.receipt-camera-view {
+  display: grid;
+  place-items: center;
+  min-height: min(230px, 38dvh);
+  overflow: hidden;
+  border-radius: 14px;
+  background: #13271d;
+  color: #fff;
+  text-align: center;
+}
+
+.receipt-camera-view:not(.is-ready) .receipt-camera-frame {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.receipt-camera-frame {
+  position: relative;
+  max-width: 100%;
+}
+
+.receipt-camera video {
+  display: block;
+  max-width: 100%;
+  max-height: 53dvh;
+  object-fit: contain;
+}
+
+.receipt-camera-guide {
+  position: absolute;
+  inset: 9% 15%;
+  border: 2px solid #e8faee;
+  border-radius: 12px;
+  pointer-events: none;
+}
+
+.receipt-camera-hint {
+  color: var(--journal-muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.receipt-camera-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.receipt-camera-actions button {
+  display: inline-flex;
+  flex: 1 1 130px;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.receipt-camera-actions button:disabled {
+  cursor: default;
+  opacity: .65;
+}
+
+.receipt-reading {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+  color: var(--journal-muted);
+}
+
+.receipt-reading img {
+  max-width: 100%;
+  max-height: 48dvh;
+  object-fit: contain;
+  border-radius: 10px;
+}
+
+.statistics-report { display: grid; gap: 18px; padding-top: 16px; }
+.statistics-report .summary-grid,
+.statistics-report > .panel { margin-bottom: 0; }
+
+.statistics-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 16px;
+}
+
+.statistics-toolbar label,
+.statistics-category-filter {
+  display: grid;
+  gap: 6px;
+  color: var(--journal-ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.statistics-toolbar select,
+.statistics-category-filter select {
+  min-height: 42px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 7px 12px;
+  background: var(--journal-paper);
+  color: var(--journal-ink);
+  border: 1px solid var(--journal-line);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.statistics-toolbar p { margin: 0 0 10px; color: var(--journal-muted); font-size: 14px; }
+.statistics-table-panel h2 { margin-bottom: 12px; font-size: 18px; }
+.statistics-table-wrapper { overflow-x: auto; }
+.statistics-table { width: 100%; min-width: 350px; border-collapse: collapse; }
+.statistics-report .statistics-table thead { display: table-header-group; }
+.statistics-report .statistics-table tbody { display: table-row-group; }
+.statistics-report .statistics-table tr { display: table-row; }
+.statistics-report .statistics-table th,
+.statistics-report .statistics-table td {
+  display: table-cell;
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--journal-line);
+  color: var(--journal-ink);
+  font-size: 13px;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.statistics-report .statistics-table td::before { content: none; }
+.statistics-report .statistics-table th:first-child { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.statistics-report .pie-chart-layout.empty { display: block; }
+
+.receipt-camera-guide.is-detected { border-color: #75d6a6; }
+
+.scan-review .form-actions {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  margin-inline: -4px;
+  padding: 10px 4px 4px;
+  background: #fff;
+  border-top: 1px solid var(--journal-line);
+}

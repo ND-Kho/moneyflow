@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import JournalOverview from "./components/JournalOverview";
 import AccountMenu from "./components/AccountMenu";
 import "./App.css";
@@ -8,16 +7,12 @@ import { supabase } from "./lib/supabase";
 import AuthPage from "./components/AuthPage";
 
 import Sidebar from "./components/Sidebar";
-import SummaryCard from "./components/SummaryCard";
+import Statistics from "./components/Statistics";
 import TransactionForm from "./components/TransactionForm";
 import TransactionFilters from "./components/TransactionFilters";
 import TransactionTable from "./components/TransactionTable";
 import Brand from "./components/Brand";
 
-import {
-  ExpensePieChart,
-  MonthlyBarChart,
-} from "./components/FinanceCharts";
 import {
   formatCurrency,
   formatCurrencyInput,
@@ -27,7 +22,6 @@ import {
   sanitizeCurrencyInput,
 } from "./utils/finance";
 import {
-  buildMonthlyData,
   formatMonthLabel,
   getCurrentMonthKey,
   getMonthKey,
@@ -461,15 +455,6 @@ const dashboardTransactions = useMemo(() => {
   transactions,
 ]);
 
-const activePeriodLabel = hasDateRange
-  ? `${startDateFilter || "đầu kỳ"} đến ${endDateFilter || "hiện tại"}`
-  : formatMonthLabel(selectedMonth);
-
-const { income: totalIncome, expense: totalExpense, balance } = useMemo(
-  () => getTransactionTotals(dashboardTransactions),
-  [dashboardTransactions]
-);
-
 const { expense: selectedMonthExpense, income: selectedMonthIncome, balance: selectedMonthBalance } = useMemo(
   () => getTransactionTotals(selectedMonthTransactions),
   [selectedMonthTransactions]
@@ -480,21 +465,6 @@ const selectedMonthBudgetPercent =
     ? Math.round((selectedMonthExpense / monthlyBudgetLimit) * 100)
     : 0;
 const budgetStatus = getBudgetStatus(selectedMonthBudgetPercent);
-
-const monthlyData = useMemo(
-  () => buildMonthlyData(transactions, selectedMonth, 6),
-  [selectedMonth, transactions]
-);
-
-const expenseCategoryData = useMemo(() => {
-  const totalsByCategory = new Map();
-  for (const { type, category, amount } of dashboardTransactions) {
-    if (type === "expense") {
-      totalsByCategory.set(category, (totalsByCategory.get(category) ?? 0) + Number(amount));
-    }
-  }
-  return Array.from(totalsByCategory, ([name, value]) => ({ name, value }));
-}, [dashboardTransactions]);
 
 const categories = useMemo(
   () =>
@@ -525,11 +495,6 @@ function startTransaction(mode, item = null) {
     type: item.type, title: item.title, category: item.category, amount: String(item.amount),
   });
   setIsFormOpen(true);
-}
-
-function startScan() {
-  flushSync(() => startTransaction("scan"));
-  document.getElementById("receipt-file")?.click();
 }
 
 function closeForm() {
@@ -880,26 +845,18 @@ async function handleSaveBudget() {
           <h1 className="journal-page-title">{sectionTitles[activeSection]}</h1>
           <AccountMenu email={user.email} onLogout={handleLogout} isSigningOut={isSigningOut} />
         </header>
-        <div className="journal-toolbar">
-<select
-  className="month-button"
-  aria-label="Chọn tháng tổng quan"
-  value={selectedMonth}
-  onChange={(event) => changeMonth(event.target.value)}
->
-  {availableMonths.length === 0 ? (
-    <option value="">Chưa có dữ liệu</option>
-  ) : (
-    availableMonths.map((monthKey) => (
-      <option key={monthKey} value={monthKey}>
-        {formatMonthLabel(monthKey)}
-      </option>
-    ))
-  )}
-</select>
+        {activeSection !== "statistics" && (
+          <div className="journal-toolbar">
+            <select className="month-button" aria-label="Chọn tháng tổng quan" value={selectedMonth}
+              onChange={(event) => changeMonth(event.target.value)}>
+              {availableMonths.map((monthKey) => (
+                <option key={monthKey} value={monthKey}>{formatMonthLabel(monthKey)}</option>
+              ))}
+            </select>
 
-          {activeSection !== "overview" && <button type="button" className="primary-button" onClick={() => startTransaction("manual")}>+ Thêm giao dịch</button>}
-        </div>
+            {activeSection !== "overview" && <button type="button" className="primary-button" onClick={() => startTransaction("manual")}>+ Thêm giao dịch</button>}
+          </div>
+        )}
         {notice && (
           <div className={notice.error ? "dashboard-notice is-error" : "dashboard-notice"}>
             <p role={notice.error ? "alert" : "status"}>{notice.message}</p>
@@ -911,48 +868,15 @@ async function handleSaveBudget() {
             income={selectedMonthIncome} balance={selectedMonthBalance}
             limit={monthlyBudgetLimit} percent={selectedMonthBudgetPercent}
             loading={isTransactionsLoading} budgetLoading={isBudgetLoading}
-            onBudget={() => handleSidebarNavigate("budget")} onScan={startScan}
+            onBudget={() => handleSidebarNavigate("budget")} onScan={() => startTransaction("scan")}
             onManual={() => startTransaction("manual")}
             onRepeat={(item) => startTransaction("repeat", item)}
             onShowAll={() => handleSidebarNavigate("transactions")} />
         )}
-        {activeSection === "statistics" && <>
-        {isTransactionsLoading ? (
-          <section className="summary-grid" aria-label="Đang tải tổng quan">
-            {Array.from({ length: 3 }, (_, index) => (
-              <article className="summary-card summary-skeleton" key={index}>
-                <div className="skeleton-block skeleton-label"></div>
-                <div className="skeleton-block skeleton-value"></div>
-                <div className="skeleton-block skeleton-description"></div>
-              </article>
-            ))}
-          </section>
-        ) : <section className="summary-grid">
-          <SummaryCard
-  title="Tổng thu nhập"
-  value={formatCurrency(totalIncome)}
-  description={`Thu nhập trong ${activePeriodLabel}`}
-  type="income"
-/>
-
-<SummaryCard
-  title="Tổng chi tiêu"
-  value={formatCurrency(totalExpense)}
-  description={`Chi tiêu trong ${activePeriodLabel}`}
-  type="expense"
-/>
-
-<SummaryCard
-  title="Số dư hiện tại"
-  value={formatCurrency(balance)}
-  description={`Thu nhập trừ chi tiêu trong ${activePeriodLabel}`}
-  type="balance"
-/>
-        </section>}
-
-          <MonthlyBarChart data={monthlyData} isLoading={isTransactionsLoading} />
-          <ExpensePieChart data={expenseCategoryData} />
-        </>}
+        {activeSection === "statistics" && (
+          <Statistics transactions={transactions} months={availableMonths}
+            month={selectedMonth} onMonthChange={changeMonth} isLoading={isTransactionsLoading} />
+        )}
         {activeSection === "budget" && (
           <article id="budget" className="panel budget-panel">
             {isBudgetLoading && <div className="budget-loading-overlay" aria-label="Đang tải ngân sách">
