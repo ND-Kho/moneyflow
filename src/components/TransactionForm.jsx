@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import ReceiptCamera from "./ReceiptCamera";
 import { supabase } from "../lib/supabase";
 import {
+  formatCurrency,
   formatCurrencyInput,
   getOcrConfidenceStatus,
   parseCurrencyInput,
   sanitizeCurrencyInput,
 } from "../utils/finance";
 import { getTodayKey, isValidDate } from "../utils/dates";
+import { categoryKey, cleanCategory, expenseCategories, incomeCategories } from "../utils/categories";
+import { formatReportDay } from "../utils/statistics";
 
 const MAX_TITLE_LENGTH = 100;
 const MAX_NOTE_LENGTH = 500;
@@ -16,24 +19,6 @@ const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
 const MAX_OCR_RECEIPT_SIZE = 4 * 1024 * 1024;
 const OCR_TIMEOUT_MS = 35_000;
 const ALLOWED_RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
-
-const expenseCategories = [
-  "Ăn uống",
-  "Di chuyển",
-  "Học tập",
-  "Giải trí",
-  "Mua sắm",
-  "Hóa đơn",
-  "Khác",
-];
-
-const incomeCategories = [
-  "Lương",
-  "Làm thêm",
-  "Thưởng",
-  "Quà tặng",
-  "Khác",
-];
 
 const categoryIcons = {
   "Ăn uống": "🍜",
@@ -71,8 +56,10 @@ function TransactionForm({
   initialTransaction,
   onClose,
   onSubmit,
+  onReceiptCheck,
 }) {
   const isEditing = Boolean(initialTransaction);
+  const isRecurring = mode === "recurring";
 
   const [form, setForm] = useState(
     initialTransaction
@@ -97,6 +84,8 @@ function TransactionForm({
   );
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [duplicateWarning, setDuplicateWarning] = useState(null);
+  const savingRef = useRef(false);
   const [receiptFile, setReceiptFile] = useState(null);
   const [isCameraOpen, setIsCameraOpen] = useState(mode === "scan");
   const [removeReceipt, setRemoveReceipt] = useState(false);
@@ -121,6 +110,8 @@ function TransactionForm({
   const categories =
     form.type === "income" ? incomeCategories : expenseCategories;
   const ocrStatus = getOcrConfidenceStatus(ocrConfidence);
+  const visibleWarning = duplicateWarning?.form === form && duplicateWarning?.file === receiptFile
+    ? duplicateWarning : null;
 
   useEffect(() => () => ocrRequestRef.current?.abort(), []);
 
@@ -137,7 +128,7 @@ function TransactionForm({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     if (mode === "scan") closeButtonRef.current?.focus();
-    else if (mode === "repeat") amountInputRef.current?.focus();
+    else if (mode === "repeat" || mode === "recurring") amountInputRef.current?.focus();
     else titleInputRef.current?.focus();
 
     function handleKeyDown(event) {
@@ -382,7 +373,7 @@ function TransactionForm({
 
   async function handleSubmit(event) {
     event.preventDefault();
-    if (isSubmitting || isOcrLoading) return;
+    if (savingRef.current || isOcrLoading) return;
 
     const amount = parseCurrencyInput(form.amount);
     const nextErrors = {};
@@ -403,14 +394,14 @@ function TransactionForm({
       nextErrors.date = "Ngày giao dịch không được ở trong tương lai.";
     }
 
-    const otherCategory = form.otherCategory.trim().normalize("NFC").replace(/\s+/g, " ");
+    const otherCategory = cleanCategory(form.otherCategory);
     const isOther = form.category === "Khác";
     const isLegacyOther = initialTransaction?.category === "Khác" && initialTransaction.type === form.type;
     if (isOther && !otherCategory && !isLegacyOther) {
       nextErrors.otherCategory = "Nhập tên danh mục cụ thể.";
     } else if (isOther && otherCategory.length > MAX_OTHER_CATEGORY_LENGTH) {
       nextErrors.otherCategory = `Tên danh mục tối đa ${MAX_OTHER_CATEGORY_LENGTH} ký tự.`;
-    } else if (isOther && otherCategory.toLocaleLowerCase("vi-VN") === "khác") {
+    } else if (isOther && categoryKey(otherCategory) === "khác") {
       nextErrors.otherCategory = "Nhập tên cụ thể cho khoản thu hoặc chi này.";
     }
 
@@ -433,12 +424,13 @@ function TransactionForm({
     }
 
     setErrors({});
+    savingRef.current = true;
     setIsSubmitting(true);
 
     try {
-      const standardName = categories.find((name) => name.toLocaleLowerCase("vi-VN") === otherCategory.toLocaleLowerCase("vi-VN"));
+      const standardName = categories.find((name) => categoryKey(name) === categoryKey(otherCategory));
       const category = isOther ? standardName ?? (otherCategory || "Khác") : form.category;
-      const wasSaved = await onSubmit({
+      const transaction = {
         ...form,
         category,
         title: form.title.trim(),
@@ -449,18 +441,30 @@ function TransactionForm({
         removeReceipt,
         receiptOcrConfidence: removeReceipt ? null : ocrConfidence,
         receiptOcrProcessedAt: removeReceipt ? null : ocrProcessedAt,
-      });
+      };
 
-      if (!wasSaved) {
-        setErrors({
-          submit: "Không thể lưu giao dịch. Vui lòng kiểm tra và thử lại.",
-        });
-        setIsSubmitting(false);
+      if (receiptFile && onReceiptCheck) {
+        let check;
+        try {
+          check = await onReceiptCheck(transaction, ocrResult);
+        } catch {
+          setErrors({ submit: "Không thể đối chiếu hóa đơn lúc này. Hãy thử lưu lại." });
+          return;
+        }
+        transaction.receiptFingerprint = check.fingerprint;
+        const ids = check.duplicates.map(({ id }) => id).sort().join(",");
+        if (ids && (event.nativeEvent.submitter?.value !== "allow-duplicate" || visibleWarning?.ids !== ids)) {
+          setDuplicateWarning({ ids, form, file: receiptFile, rows: check.duplicates });
+          return;
+        }
       }
+
+      const wasSaved = await onSubmit(transaction);
+      if (!wasSaved) setErrors({ submit: "Không thể lưu giao dịch. Vui lòng kiểm tra và thử lại." });
     } catch {
-      setErrors({
-        submit: "Đã xảy ra lỗi khi lưu giao dịch. Vui lòng thử lại.",
-      });
+      setErrors({ submit: "Đã xảy ra lỗi khi lưu giao dịch. Vui lòng thử lại." });
+    } finally {
+      savingRef.current = false;
       setIsSubmitting(false);
     }
   }
@@ -491,6 +495,7 @@ function TransactionForm({
               {isEditing
                 ? "Cập nhật thông tin giao dịch"
                 : mode === "scan" ? (isCameraOpen ? "Quét hóa đơn" : "Kiểm tra hóa đơn")
+                : isRecurring ? "Ghi nhận khoản định kỳ"
                 : mode === "repeat" ? "Ghi lại hôm nay" : "Thêm khoản thu hoặc chi"}
             </h2>
           </div>
@@ -642,7 +647,7 @@ function TransactionForm({
             {errors.note && <span className="field-error" id="note-error">{errors.note}</span>}
           </label>
 
-          <div className="receipt-upload">
+          {!isRecurring && <div className="receipt-upload">
             <label htmlFor="receipt-file">Ảnh hóa đơn</label>
             <input
               id="receipt-file"
@@ -732,7 +737,22 @@ function TransactionForm({
               <span className="field-error">{errors.receipt}</span>
             )}
             {errors.ocr && <span className="field-error" role="alert">{errors.ocr}</span>}
-          </div>
+          </div>}
+
+          {visibleWarning && (
+            <section className="receipt-duplicate-warning" role="alert" aria-label="Hóa đơn có thể bị trùng">
+              <strong>Hóa đơn có thể bị trùng</strong>
+              <ul>
+                {visibleWarning.rows.slice(0, 4).map((row) => (
+                  <li key={row.id}>
+                    {row.title} · {formatReportDay(row.transaction_date, true)} · {formatCurrency(row.amount)}
+                    {row.sameImage && " · Trùng ảnh hóa đơn"}
+                  </li>
+                ))}
+              </ul>
+              {visibleWarning.rows.length > 4 && <p>Và {visibleWarning.rows.length - 4} giao dịch tương tự.</p>}
+            </section>
+          )}
 
           {errors.submit && (
             <p className="form-submit-error" role="alert">
@@ -753,13 +773,16 @@ function TransactionForm({
             <button
               className="primary-button"
               type="submit"
+              value={visibleWarning ? "allow-duplicate" : "save"}
               disabled={isSubmitting || isOcrLoading}
             >
               {isSubmitting
                 ? "Đang lưu..."
+                : visibleWarning
+                ? "Vẫn lưu giao dịch"
                 : isEditing
                 ? "Lưu thay đổi"
-                : mode === "scan" ? "Xác nhận và lưu" : "Lưu giao dịch"}
+                : mode === "scan" || isRecurring ? "Xác nhận và lưu" : "Lưu giao dịch"}
             </button>
           </div>
         </form>}

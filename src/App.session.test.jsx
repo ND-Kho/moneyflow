@@ -1,11 +1,11 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { supabase } from "./lib/supabase";
 import { getCurrentMonthKey, getTodayKey } from "./utils/dates";
 
 vi.mock("./lib/supabase", () => ({
-  supabase: { auth: { onAuthStateChange: vi.fn() }, from: vi.fn() },
+  supabase: { auth: { onAuthStateChange: vi.fn() }, from: vi.fn(), rpc: vi.fn() },
 }));
 
 let emit;
@@ -34,6 +34,8 @@ async function respond(owner, table, kind, data) {
 
 beforeEach(() => {
   requests = [];
+  supabase.rpc.mockReset();
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   supabase.auth.onAuthStateChange.mockImplementation(callback => {
     emit = callback;
     return { data: { subscription: { unsubscribe: vi.fn() } } };
@@ -51,6 +53,7 @@ beforeEach(() => {
         return this;
       },
       order() { return this; },
+      range() { return this; },
       limit() { return this; },
       abortSignal(signal) { request.signal = signal; return this; },
       maybeSingle() { return promise; },
@@ -59,7 +62,11 @@ beforeEach(() => {
     return query;
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
 
 it("discards late rows, budget and setup responses from the previous account", async () => {
   render(<App />);
@@ -86,7 +93,7 @@ it("preserves a draft on token refresh and clears it on an account switch", () =
   fireEvent.change(title, { target: { value: "Riêng của A" } });
   auth("TOKEN_REFRESHED", "A");
   expect(title).toHaveValue("Riêng của A");
-  expect(requests).toHaveLength(3);
+  expect(requests).toHaveLength(5);
   auth("SIGNED_OUT", null);
   auth("SIGNED_IN", "B");
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -102,4 +109,83 @@ it("keeps the selected month's budget when the earlier read finishes last", asyn
   await respond("A", "monthly_budgets", previousMonth, { amount: 8000 });
   await respond("A", "monthly_budgets", month, { amount: 50000 });
   expect(screen.getByRole("button", { name: /Còn 7\.000/ })).toBeVisible();
+});
+
+it("only records a recurring draft after confirmation and then updates the category budget", async () => {
+  const rule = {
+    id: "rent", title: "Tiền trọ", category: "Nhà ở", amount: 900_000, type: "expense", next_due_on: today,
+  };
+  const saved = { ...transaction("Tiền trọ"), id: "saved-rent", amount: 900_000, category: "Nhà ở" };
+  const nextMonth = new Date();
+  nextMonth.setDate(1);
+  nextMonth.setMonth(nextMonth.getMonth() + 1);
+  supabase.rpc.mockResolvedValue({
+    data: { transaction: saved, rule: { ...rule, next_due_on: getCurrentMonthKey(nextMonth) + "-05" } },
+    error: null,
+  });
+
+  render(<App />);
+  auth("INITIAL_SESSION", "A");
+  await respond("A", "transactions", "*", []);
+  await respond("A", "monthly_budgets", month, { amount: 5_000_000 });
+  await respond("A", "monthly_budgets", "id", [{ id: 1 }]);
+  await respond("A", "monthly_category_budgets", month, [
+    { category: "Nhà ở", category_key: "nhà ở", amount: 1_000_000 },
+  ]);
+  await respond("A", "recurring_rules", "*", [rule]);
+
+  fireEvent.click(screen.getByRole("button", { name: /Khoản định kỳ · 1 đến hạn/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Ghi nhận đã trả" }));
+  expect(screen.getByRole("textbox", { name: "Nội dung giao dịch" })).toHaveValue("Tiền trọ");
+  expect(screen.getByRole("textbox", { name: /Số tiền/ })).toHaveValue("900.000");
+  expect(supabase.rpc).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Xác nhận và lưu" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(supabase.rpc).toHaveBeenCalledExactlyOnceWith("resolve_moneyflow_reminder", expect.objectContaining({
+    p_rule_id: "rent", p_due_on: today, p_amount: 900_000, p_category: "Nhà ở", p_action: "save",
+  }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Nhà ở đã dùng ít nhất 80% giới hạn.");
+  fireEvent.click(screen.getByRole("button", { name: "Tổng quan" }));
+  expect(screen.getByRole("button", { name: "1 danh mục đã dùng từ 80% giới hạn" })).toBeVisible();
+  expect(screen.getByText("Tiền trọ")).toBeVisible();
+});
+
+it("opens release history, sends users to the new feature and remembers which account saw the update", async () => {
+  render(<App />);
+  auth("INITIAL_SESSION", "A");
+  const trigger = screen.getByRole("button", { name: /Có gì mới, có cập nhật chưa xem/ });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(trigger);
+
+  const panel = screen.getByRole("region", { name: "Có gì mới" });
+  expect(panel).toHaveTextContent("Lên kế hoạch thu chi");
+  expect(panel).toHaveTextContent("Canh khung quét trên điện thoại");
+  expect(screen.getByRole("button", { name: "Đóng mục Có gì mới" })).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Đóng mục Có gì mới" }), { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "Có gì mới" })).toBeNull();
+  expect(trigger).toHaveFocus();
+
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Mở Ngân sách" }));
+  expect(screen.queryByRole("region", { name: "Có gì mới" })).toBeNull();
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Ngân sách theo danh mục" })).toHaveFocus());
+  auth("SIGNED_IN", "B");
+  expect(screen.getByRole("button", { name: /Có gì mới, có cập nhật chưa xem/ })).toBeVisible();
+  auth("SIGNED_IN", "A");
+  expect(screen.getByRole("button", { name: "Có gì mới", exact: true })).toBeVisible();
+});
+
+it("keeps release notes readable if browser storage is unavailable", () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new DOMException("Storage blocked", "SecurityError");
+  });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Storage blocked", "SecurityError");
+  });
+  render(<App />);
+  auth("INITIAL_SESSION", "A");
+  fireEvent.click(screen.getByRole("button", { name: /Có gì mới, có cập nhật chưa xem/ }));
+  expect(screen.getByRole("region", { name: "Có gì mới" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Có gì mới", exact: true })).toHaveAttribute("aria-expanded", "true");
 });

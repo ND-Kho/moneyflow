@@ -8,6 +8,7 @@ const menuItems = [
 ];
 
 function Sidebar({ onNavigate, activeSection }) {
+  const navigationSection = ["budget", "recurring"].includes(activeSection) ? "overview" : activeSection;
   return (
     <aside className="sidebar">
       <Brand subtitle="" className="sidebar-brand" />
@@ -17,9 +18,9 @@ function Sidebar({ onNavigate, activeSection }) {
           <button
             key={item.id}
             type="button"
-            className={`nav-item ${(activeSection === "budget" ? "overview" : activeSection) === item.id ? "active" : ""}`}
+            className={`nav-item ${navigationSection === item.id ? "active" : ""}`}
             onClick={() => onNavigate(item.id)}
-            aria-current={(activeSection === "budget" ? "overview" : activeSection) === item.id ? "page" : undefined}
+            aria-current={navigationSection === item.id ? "page" : undefined}
           >
             <Icon name={item.icon} />
             <span>{item.label}</span>
