@@ -6,7 +6,7 @@ import { formatMonthLabel, getTodayKey } from "../utils/dates";
 import { formatCurrency } from "../utils/finance";
 import { buildCategoryTotals, buildReport, formatReportDay, statisticPeriods } from "../utils/statistics";
 
-export default function Statistics({ transactions, months, month, onMonthChange, isLoading }) {
+export default function Statistics({ transactions, months, month, onMonthChange, isLoading, onViewCategory }) {
   const [period, setPeriod] = useState("recent-days");
   const [categoryType, setCategoryType] = useState("expense");
   const today = getTodayKey();
@@ -18,7 +18,7 @@ export default function Statistics({ transactions, months, month, onMonthChange,
   return (
     <section className="statistics-report" aria-label="Thống kê giao dịch" aria-busy={isLoading}>
       <MonthlyReview transactions={transactions} months={months} month={month}
-        onMonthChange={onMonthChange} isLoading={isLoading} />
+        onMonthChange={onMonthChange} isLoading={isLoading} onViewCategory={onViewCategory} />
       <div className="statistics-toolbar">
         <label>
           Kỳ thống kê

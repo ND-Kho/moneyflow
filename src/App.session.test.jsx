@@ -2,11 +2,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { supabase } from "./lib/supabase";
-import { getCurrentMonthKey, getTodayKey } from "./utils/dates";
+import { formatMonthLabel, getCurrentMonthKey, getTodayKey } from "./utils/dates";
 
 vi.mock("./lib/supabase", () => ({
   supabase: { auth: { onAuthStateChange: vi.fn() }, from: vi.fn(), rpc: vi.fn() },
 }));
+
+vi.mock("./components/FinanceCharts", () => ({ CashflowBarChart: () => null, CategoryPieChart: () => null }));
 
 let emit;
 let requests;
@@ -188,4 +190,37 @@ it("keeps release notes readable if browser storage is unavailable", () => {
   fireEvent.click(screen.getByRole("button", { name: /Có gì mới, có cập nhật chưa xem/ }));
   expect(screen.getByRole("region", { name: "Có gì mới" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Có gì mới", exact: true })).toHaveAttribute("aria-expanded", "true");
+});
+
+it("opens the matching expense period from monthly review and combines amount and receipt filters", async () => {
+  render(<App />);
+  auth("INITIAL_SESSION", "A");
+  await respond("A", "transactions", "*", [
+    { ...transaction("Quán tháng trước", previousMonth + "-01"), category: "ĂN UỐNG", amount: 500, receipt_path: "A/receipt.png" },
+    transaction("Bữa trưa tháng này"),
+    { ...transaction("Quán chưa có hóa đơn", previousMonth + "-01"), amount: 100 },
+    { ...transaction("Khoản thu tháng trước", previousMonth + "-01"), type: "income" },
+  ]);
+  await respond("A", "monthly_budgets", "id", [{ id: 1 }]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Thống kê" }));
+  fireEvent.click(screen.getByRole("button", { name: `Xem Ăn uống · ${formatMonthLabel(previousMonth)}` }));
+  expect(screen.getByText("Quán tháng trước")).toBeVisible();
+  expect(screen.queryByText("Bữa trưa tháng này")).toBeNull();
+  expect(screen.queryByText("Khoản thu tháng trước")).toBeNull();
+
+  expect(screen.getByText("Quán chưa có hóa đơn")).toBeVisible();
+  fireEvent.click(screen.getByLabelText("Chỉ giao dịch có hóa đơn"));
+  expect(screen.queryByText("Quán chưa có hóa đơn")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Số tiền từ"), { target: { value: "600" } });
+  expect(screen.queryByText("Quán tháng trước")).toBeNull();
+
+  fireEvent.change(screen.getByLabelText("Số tiền đến"), { target: { value: "500" } });
+  expect(screen.getByRole("alert")).toHaveTextContent("Nhập khoảng tiền hợp lệ");
+  fireEvent.change(screen.getByLabelText("Số tiền từ"), { target: { value: "500" } });
+  expect(screen.getByRole("button", { name: "Xem hóa đơn của Quán tháng trước" })).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+  expect(screen.getByText("Bữa trưa tháng này")).toBeVisible();
+  expect(screen.getByLabelText("Chỉ giao dịch có hóa đơn")).not.toBeChecked();
 });

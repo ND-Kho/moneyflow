@@ -58,6 +58,12 @@ describe("month planning", () => {
     expect(buildMonthlyReview([], "2026-01")).toMatchObject({ hasData: false, categoryChanges: [] });
   });
 
+  it("uses a real end date for a shorter comparison month", () => {
+    const review = buildMonthlyReview([], "2024-03", "2024-03-31");
+    expect(review.currentRange.end).toBe("2024-03-31");
+    expect(review.previousRange.end).toBe("2024-02-29");
+  });
+
   it("uses the postponed reminder date without changing the original due date", () => {
     expect(isReminderDue({ next_due_on: "2026-12-08" }, "2026-12-09")).toBe(true);
     expect(isReminderDue({ next_due_on: "2026-12-08", remind_on: "2026-12-11" }, "2026-12-09")).toBe(false);

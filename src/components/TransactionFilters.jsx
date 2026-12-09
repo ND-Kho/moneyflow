@@ -1,3 +1,5 @@
+import { formatCurrencyInput, sanitizeCurrencyInput } from "../utils/finance";
+
 function TransactionFilters({
   searchTerm,
   typeFilter,
@@ -5,6 +7,10 @@ function TransactionFilters({
   startDate,
   endDate,
   hasInvalidDateRange,
+  amountFilter,
+  hasInvalidAmountRange,
+  onAmountChange,
+  onReceiptOnlyChange,
   categories,
   resultCount,
   onSearchChange,
@@ -19,13 +25,13 @@ function TransactionFilters({
     typeFilter !== "all" ||
     categoryFilter !== "all" ||
     startDate ||
-    endDate;
+    endDate || amountFilter.min || amountFilter.max || amountFilter.receiptOnly;
 
   return (
-    <section className="panel filter-panel">
+    <section className="panel filter-panel" aria-labelledby="transaction-filter-title">
       <div className="filter-heading">
         <div>
-          <h2>Tìm kiếm và lọc giao dịch</h2>
+          <h2 id="transaction-filter-title" tabIndex={-1}>Tìm kiếm và lọc giao dịch</h2>
           <p>
             Tìm thấy <strong>{resultCount}</strong> giao dịch phù hợp
           </p>
@@ -51,7 +57,8 @@ function TransactionFilters({
             type="search"
             value={searchTerm}
             onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="Tìm theo nội dung, ghi chú hoặc danh mục..."
+            aria-label="Tìm theo cửa hàng, nội dung, ghi chú hoặc danh mục"
+            placeholder="Tìm cửa hàng, nội dung hoặc ghi chú…"
           />
         </label>
 
@@ -98,8 +105,28 @@ function TransactionFilters({
             onChange={(event) => onEndDateChange(event.target.value)}
           />
         </label>
+        {[
+          ["min", "Số tiền từ"],
+          ["max", "Số tiền đến"],
+        ].map(([key, label]) => (
+          <label className="date-filter" key={key}>
+            <span>{label}</span>
+            <input inputMode="numeric" value={formatCurrencyInput(amountFilter[key])}
+              aria-invalid={hasInvalidAmountRange}
+              aria-describedby={hasInvalidAmountRange ? "transaction-amount-error" : undefined}
+              onChange={(event) => onAmountChange(key, sanitizeCurrencyInput(event.target.value))} />
+          </label>
+        ))}
+        <label className="filter-checkbox">
+          <input type="checkbox" checked={amountFilter.receiptOnly}
+            onChange={(event) => onReceiptOnlyChange(event.target.checked)} />
+          Chỉ giao dịch có hóa đơn
+        </label>
       </div>
 
+      {hasInvalidAmountRange && (
+        <p id="transaction-amount-error" className="filter-error" role="alert">Nhập khoảng tiền hợp lệ, từ thấp đến cao.</p>
+      )}
       {hasInvalidDateRange && (
         <p className="filter-error" role="alert">
           Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.

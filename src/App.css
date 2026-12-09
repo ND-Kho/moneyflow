@@ -2792,3 +2792,11 @@ table tbody tr:hover {
     clip-path: inset(50%);
   }
 }
+
+.filter-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: end;
+  min-height: 44px;
+}

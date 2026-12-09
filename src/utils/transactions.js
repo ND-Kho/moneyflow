@@ -1,3 +1,4 @@
+import { categoryKey } from "./categories";
 import { getTodayKey, isValidDate } from "./dates";
 
 export function isValidTransaction(transaction) {
@@ -30,21 +31,25 @@ export function normalizeText(text) {
 
 export function filterTransactions(
   transactions,
-  { searchTerm = "", type = "all", category = "all" } = {}
+  { searchTerm = "", type = "all", category = "all", minAmount = 0, maxAmount = Infinity, hasReceipt = false } = {}
 ) {
   const normalizedSearchTerm = normalizeText(searchTerm.trim());
+  const selectedCategory = categoryKey(category);
 
   return transactions
     .filter((transaction) => {
       const searchableText = normalizeText(
-        `${transaction.title} ${transaction.note} ${transaction.category}`
+        `${transaction.title} ${transaction.note ?? ""} ${transaction.category}`
       );
 
       return (
         (!normalizedSearchTerm ||
           searchableText.includes(normalizedSearchTerm)) &&
         (type === "all" || transaction.type === type) &&
-        (category === "all" || transaction.category === category)
+        (category === "all" || (categoryKey(transaction.category) || "khác") === selectedCategory) &&
+        Number(transaction.amount) >= minAmount &&
+        Number(transaction.amount) <= maxAmount &&
+        (!hasReceipt || Boolean(transaction.receipt_path))
       );
     })
     .sort(

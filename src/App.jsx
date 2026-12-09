@@ -44,6 +44,7 @@ const releaseFeatureHeadings = {
   statistics: "month-review-title",
   recurring: "recurring-title",
 };
+const EMPTY_AMOUNT_FILTER = { min: "", max: "", receiptOnly: false };
 const RECEIPTS_BUCKET = "receipts";
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
 const TRANSACTION_PAGE_SIZE = 500;
@@ -333,6 +334,7 @@ function Dashboard({ user, sessionSignal }) {
   const [searchTerm, setSearchTerm] = useState("");
 const [typeFilter, setTypeFilter] = useState("all");
 const [categoryFilter, setCategoryFilter] = useState("all");
+const [amountFilter, setAmountFilter] = useState(EMPTY_AMOUNT_FILTER);
 const [startDateFilter, setStartDateFilter] = useState("");
 const [endDateFilter, setEndDateFilter] = useState("");
 const [isExporting, setIsExporting] = useState(false);
@@ -512,27 +514,41 @@ const categoryWarningCount = categoryBudgetRows.filter(({ status }) => status !=
 
 const transactionCategories = useMemo(() => buildTransactionCategories(transactions), [transactions]);
 
-const categories = useMemo(
-  () =>
-    [
-      ...new Set(
-        dashboardTransactions.map((transaction) => transaction.category)
-      ),
-    ].sort((firstCategory, secondCategory) =>
-      firstCategory.localeCompare(secondCategory, "vi")
-    ),
-  [dashboardTransactions]
-);
+const categories = useMemo(() => {
+  const options = new Map();
+  for (const { category } of dashboardTransactions) {
+    if (category) options.set(categoryKey(category), category);
+  }
+  if (categoryFilter !== "all") options.set(categoryKey(categoryFilter), categoryFilter);
+  return [...options.values()].sort((first, second) => first.localeCompare(second, "vi"));
+}, [categoryFilter, dashboardTransactions]);
+
+const minAmount = Number(amountFilter.min);
+const maxAmount = amountFilter.max ? Number(amountFilter.max) : Infinity;
+const hasInvalidAmountRange = !Number.isSafeInteger(minAmount) ||
+  (Boolean(amountFilter.max) && !Number.isSafeInteger(maxAmount)) || minAmount > maxAmount;
 
 const filteredTransactions = useMemo(
-  () =>
-    filterTransactions(dashboardTransactions, {
-      searchTerm,
-      type: typeFilter,
-      category: categoryFilter,
-    }),
-  [categoryFilter, dashboardTransactions, searchTerm, typeFilter]
+  () => hasInvalidAmountRange ? [] : filterTransactions(dashboardTransactions, {
+    searchTerm,
+    type: typeFilter,
+    category: categoryFilter,
+    minAmount,
+    maxAmount,
+    hasReceipt: amountFilter.receiptOnly,
+  }),
+  [amountFilter.receiptOnly, categoryFilter, dashboardTransactions, hasInvalidAmountRange, maxAmount, minAmount, searchTerm, typeFilter]
 );
+
+function openCategoryTransactions(category, range) {
+  resetFilters();
+  setTypeFilter("expense");
+  setCategoryFilter(category);
+  setStartDateFilter(range.start);
+  setEndDateFilter(range.end);
+  handleSidebarNavigate("transactions");
+  requestAnimationFrame(() => document.getElementById("transaction-filter-title")?.focus());
+}
 
 function startTransaction(mode, item = null) {
   setEditingTransaction(null);
@@ -850,6 +866,7 @@ async function handleViewReceipt(path) {
 
 function resetFilters() {
   setSearchTerm("");
+  setAmountFilter(EMPTY_AMOUNT_FILTER);
   setTypeFilter("all");
   setCategoryFilter("all");
   setStartDateFilter("");
@@ -981,7 +998,8 @@ async function handleSaveBudget() {
         )}
         {activeSection === "statistics" && (
           <Statistics transactions={transactions} months={availableMonths}
-            month={selectedMonth} onMonthChange={changeMonth} isLoading={isTransactionsLoading} />
+            month={selectedMonth} onMonthChange={changeMonth} isLoading={isTransactionsLoading}
+            onViewCategory={openCategoryTransactions} />
         )}
         {activeSection === "budget" && (
           <>
@@ -1061,6 +1079,10 @@ async function handleSaveBudget() {
     startDate={startDateFilter}
     endDate={endDateFilter}
     hasInvalidDateRange={hasInvalidDateRange}
+    amountFilter={amountFilter}
+    hasInvalidAmountRange={hasInvalidAmountRange}
+    onAmountChange={(key, value) => setAmountFilter((current) => ({ ...current, [key]: value }))}
+    onReceiptOnlyChange={(receiptOnly) => setAmountFilter((current) => ({ ...current, receiptOnly }))}
     categories={categories}
     resultCount={filteredTransactions.length}
     onSearchChange={setSearchTerm}

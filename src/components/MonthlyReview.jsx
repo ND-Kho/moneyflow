@@ -14,7 +14,7 @@ const metrics = [
   { label: "Số dư", key: "balance" },
 ];
 
-export default function MonthlyReview({ transactions, months, month, onMonthChange, isLoading }) {
+export default function MonthlyReview({ transactions, months, month, onMonthChange, isLoading, onViewCategory }) {
   const today = getTodayKey();
   const review = useMemo(() => buildMonthlyReview(transactions, month, today), [transactions, month, today]);
 
@@ -40,6 +40,7 @@ export default function MonthlyReview({ transactions, months, month, onMonthChan
               <div key={key}>
                 <dt>{label}</dt>
                 <dd>{formatCurrency(review.current[key])}</dd>
+                <dd className="plan-metric-change">Tháng trước {formatCurrency(review.previous[key])}</dd>
                 <dd className="plan-metric-change">{difference(review.current[key] - review.previous[key])}</dd>
               </div>
             ))}
@@ -51,6 +52,16 @@ export default function MonthlyReview({ transactions, months, month, onMonthChan
                 {review.categoryChanges.slice(0, 3).map(({ name, change, countChange }) => (
                   <li key={name}>
                     <span>{name} · {change > 0 ? "Tăng" : "Giảm"} {formatCurrency(Math.abs(change))}</span>
+                    {onViewCategory && (
+                      <div className="plan-actions">
+                        <button type="button" className="journal-link"
+                          aria-label={`Xem ${name} · ${formatMonthLabel(month)}`}
+                          onClick={() => onViewCategory(name, review.currentRange)}>Xem {formatMonthLabel(month)}</button>
+                        <button type="button" className="journal-link"
+                          aria-label={`Xem ${name} · ${formatMonthLabel(review.previousMonth)}`}
+                          onClick={() => onViewCategory(name, review.previousRange)}>Xem {formatMonthLabel(review.previousMonth)}</button>
+                      </div>
+                    )}
                     {countChange !== 0 && <small>{countChange > 0 ? "Nhiều hơn" : "Ít hơn"} {Math.abs(countChange)} giao dịch</small>}
                   </li>
                 ))}

@@ -22,9 +22,15 @@ export function buildCategoryBudgetRows(budgets, transactions) {
 export function buildMonthlyReview(transactions, month, today = getTodayKey()) {
   const [previousMonth] = getRecentMonthKeys(month, 2);
   const dayLimit = today.startsWith(month) ? today.slice(8) : "31";
-  const current = transactions.filter(({ date }) => date >= month + "-01" && date <= month + "-" + dayLimit && date <= today);
-  const previous = transactions.filter(({ date }) =>
-    date >= previousMonth + "-01" && date <= previousMonth + "-" + dayLimit);
+  function dateRange(key) {
+    const [year, monthNumber] = key.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+    return { start: key + "-01", end: key + "-" + String(Math.min(lastDay, Number(dayLimit))).padStart(2, "0") };
+  }
+  const currentRange = dateRange(month);
+  const previousRange = dateRange(previousMonth);
+  const current = transactions.filter(({ date }) => date >= currentRange.start && date <= currentRange.end && date <= today);
+  const previous = transactions.filter(({ date }) => date >= previousRange.start && date <= previousRange.end);
   const currentCategories = buildCategoryTotals(current, "expense");
   const previousCategories = buildCategoryTotals(previous, "expense");
   const categoryChanges = new Map(previousCategories.map((row) => [
@@ -42,6 +48,8 @@ export function buildMonthlyReview(transactions, month, today = getTodayKey()) {
 
   return {
     previousMonth,
+    currentRange,
+    previousRange,
     dayLimit: today.startsWith(month) ? Number(dayLimit) : null,
     current: getTransactionTotals(current),
     previous: getTransactionTotals(previous),
