@@ -9,12 +9,11 @@ import {
   sanitizeCurrencyInput,
 } from "../utils/finance";
 import { getTodayKey, isValidDate } from "../utils/dates";
-import { categoryKey, cleanCategory, expenseCategories, incomeCategories } from "../utils/categories";
+import { categoryKey, cleanCategory, expenseCategories, incomeCategories, MAX_CATEGORY_LENGTH } from "../utils/categories";
 import { formatReportDay } from "../utils/statistics";
 
 const MAX_TITLE_LENGTH = 100;
 const MAX_NOTE_LENGTH = 500;
-const MAX_OTHER_CATEGORY_LENGTH = 60;
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
 const MAX_OCR_RECEIPT_SIZE = 4 * 1024 * 1024;
 const OCR_TIMEOUT_MS = 35_000;
@@ -43,10 +42,12 @@ function readFileAsDataUrl(file) {
   });
 }
 
-function categoryFields(type, category) {
-  const categories = type === "income" ? incomeCategories : expenseCategories;
-  return categories.includes(category)
-    ? { category, otherCategory: "" }
+const defaultCategoriesByType = { income: incomeCategories, expense: expenseCategories };
+
+function categoryFields(categories, category) {
+  const name = categories.find((option) => categoryKey(option) === categoryKey(category));
+  return name
+    ? { category: name, otherCategory: "" }
     : { category: "Khác", otherCategory: category || "" };
 }
 
@@ -54,6 +55,7 @@ function TransactionForm({
   mode = "manual",
   draft,
   initialTransaction,
+  categoriesByType = defaultCategoriesByType,
   onClose,
   onSubmit,
   onReceiptCheck,
@@ -65,7 +67,7 @@ function TransactionForm({
     initialTransaction
       ? {
           ...initialTransaction,
-          ...categoryFields(initialTransaction.type, initialTransaction.category),
+          ...categoryFields(categoriesByType[initialTransaction.type] ?? categoriesByType.expense, initialTransaction.category),
           title: initialTransaction.title || "",
           amount: String(initialTransaction.amount ?? ""),
           date: initialTransaction.date || getTodayKey(),
@@ -79,7 +81,7 @@ function TransactionForm({
       date: getTodayKey(),
       note: "",
       ...draft,
-      ...categoryFields(draft?.type ?? "expense", draft?.category ?? "Ăn uống"),
+      ...categoryFields(categoriesByType[draft?.type] ?? categoriesByType.expense, draft?.category ?? "Ăn uống"),
         }
   );
   const [errors, setErrors] = useState({});
@@ -107,8 +109,7 @@ function TransactionForm({
   const onCloseRef = useRef(onClose);
   const isBusyRef = useRef(false);
 
-  const categories =
-    form.type === "income" ? incomeCategories : expenseCategories;
+  const categories = categoriesByType[form.type] ?? categoriesByType.expense;
   const ocrStatus = getOcrConfidenceStatus(ocrConfidence);
   const visibleWarning = duplicateWarning?.form === form && duplicateWarning?.file === receiptFile
     ? duplicateWarning : null;
@@ -399,8 +400,8 @@ function TransactionForm({
     const isLegacyOther = initialTransaction?.category === "Khác" && initialTransaction.type === form.type;
     if (isOther && !otherCategory && !isLegacyOther) {
       nextErrors.otherCategory = "Nhập tên danh mục cụ thể.";
-    } else if (isOther && otherCategory.length > MAX_OTHER_CATEGORY_LENGTH) {
-      nextErrors.otherCategory = `Tên danh mục tối đa ${MAX_OTHER_CATEGORY_LENGTH} ký tự.`;
+    } else if (isOther && otherCategory.length > MAX_CATEGORY_LENGTH) {
+      nextErrors.otherCategory = `Tên danh mục tối đa ${MAX_CATEGORY_LENGTH} ký tự.`;
     } else if (isOther && categoryKey(otherCategory) === "khác") {
       nextErrors.otherCategory = "Nhập tên cụ thể cho khoản thu hoặc chi này.";
     }
@@ -436,7 +437,7 @@ function TransactionForm({
         title: form.title.trim(),
         note: form.note.trim(),
         amount,
-        icon: categoryIcons[categories.includes(category) ? category : "Khác"],
+        icon: Object.hasOwn(categoryIcons, category) ? categoryIcons[category] : categoryIcons["Khác"],
         receiptFile,
         removeReceipt,
         receiptOcrConfidence: removeReceipt ? null : ocrConfidence,
@@ -620,7 +621,7 @@ function TransactionForm({
                 type="text"
                 value={form.otherCategory}
                 onChange={handleChange}
-                maxLength={MAX_OTHER_CATEGORY_LENGTH}
+                maxLength={MAX_CATEGORY_LENGTH}
                 placeholder={form.type === "income" ? "Ví dụ: Bán đồ cũ" : "Ví dụ: Khám sức khỏe"}
                 aria-invalid={Boolean(errors.otherCategory)}
                 aria-describedby={errors.otherCategory ? "other-category-error" : undefined}

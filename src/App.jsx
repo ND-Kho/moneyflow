@@ -17,7 +17,7 @@ import CategoryBudgets from "./components/CategoryBudgets";
 import RecurringManager from "./components/RecurringManager";
 import { useCategoryBudgets, useRecurringRules } from "./lib/useMoneyFlowPlanning";
 import { checkReceiptDuplicates } from "./lib/receiptDuplicates";
-import { categoryKey } from "./utils/categories";
+import { buildTransactionCategories, categoryKey } from "./utils/categories";
 import { buildCategoryBudgetRows, isReminderDue } from "./utils/planning";
 
 import {
@@ -509,6 +509,8 @@ const selectedMonthBudgetPercent =
 const budgetStatus = getBudgetStatus(selectedMonthBudgetPercent);
 const categoryBudgetRows = buildCategoryBudgetRows(categoryBudgets.rows, selectedMonthTransactions);
 const categoryWarningCount = categoryBudgetRows.filter(({ status }) => status !== "safe").length;
+
+const transactionCategories = useMemo(() => buildTransactionCategories(transactions), [transactions]);
 
 const categories = useMemo(
   () =>
@@ -1087,6 +1089,7 @@ async function handleSaveBudget() {
     mode={formMode}
     draft={repeatDraft}
     initialTransaction={editingTransaction}
+    categoriesByType={transactionCategories}
     onClose={closeForm}
     onSubmit={handleSaveTransaction}
     onReceiptCheck={(transaction, ocr) => checkReceiptDuplicates({
