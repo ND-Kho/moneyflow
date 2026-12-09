@@ -14,6 +14,7 @@ const MAX_NOTE_LENGTH = 500;
 const MAX_OTHER_CATEGORY_LENGTH = 60;
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
 const MAX_OCR_RECEIPT_SIZE = 4 * 1024 * 1024;
+const OCR_TIMEOUT_MS = 35_000;
 const ALLOWED_RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 const expenseCategories = [
@@ -301,13 +302,16 @@ function TransactionForm({
       const { data, error } = await supabase.functions.invoke("ocr-receipt", {
         body: { image_data_url: imageDataUrl },
         signal: controller.signal,
+        timeout: OCR_TIMEOUT_MS,
       });
 
       if (controller.signal.aborted) return;
       if (error) {
         let errorMessage = error.message;
 
-        if (error.context instanceof Response) {
+        if (error.name === "AbortError" || error.context?.name === "AbortError") {
+          errorMessage = "Đọc hóa đơn quá lâu. Hãy thử đọc lại, quét ảnh khác hoặc nhập thông tin.";
+        } else if (error.context instanceof Response) {
           try {
             const errorBody = await error.context.clone().json();
             errorMessage = errorBody.error || errorMessage;
@@ -357,7 +361,7 @@ function TransactionForm({
       }));
       setOcrResult(receipt);
       setOcrConfidence(
-        Number.isFinite(Number(receipt.confidence))
+        receipt.confidence != null && Number.isFinite(Number(receipt.confidence))
           ? Math.min(Math.max(Number(receipt.confidence), 0), 1)
           : null
       );
@@ -655,7 +659,7 @@ function TransactionForm({
                   setErrors((currentErrors) => ({ ...currentErrors, receipt: "" }));
                   setIsCameraOpen(true);
                   closeButtonRef.current?.focus();
-                }}>Mở camera</button>
+                }}>{receiptFile ? "Quét lại bằng camera" : "Mở camera"}</button>
             )}
             <span className="field-hint receipt-hint" id="receipt-hint">
               {mode === "scan" ? "Chọn ảnh để đọc tự động • Tối đa 4 MB" : "Không bắt buộc • JPG, PNG hoặc WebP • Tối đa 5 MB"}
@@ -727,7 +731,7 @@ function TransactionForm({
             {errors.receipt && (
               <span className="field-error">{errors.receipt}</span>
             )}
-            {errors.ocr && <span className="field-error">{errors.ocr}</span>}
+            {errors.ocr && <span className="field-error" role="alert">{errors.ocr}</span>}
           </div>
 
           {errors.submit && (

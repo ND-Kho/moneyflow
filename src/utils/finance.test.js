@@ -56,7 +56,8 @@ describe("OCR confidence", () => {
     [0.9, "high"],
     [0.71, "medium"],
     [0.45, "low"],
-    [null, "low"],
+    [null, "unknown"],
+    [0, "low"],
     [undefined, "unknown"],
   ])("maps %s to the %s state", (confidence, className) => {
     expect(getOcrConfidenceStatus(confidence).className).toBe(className);
