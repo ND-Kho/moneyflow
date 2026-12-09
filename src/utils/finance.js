@@ -79,7 +79,7 @@ export function getBudgetStatus(percent) {
 export function getOcrConfidenceStatus(confidence) {
   const normalizedConfidence = Number(confidence);
 
-  if (!Number.isFinite(normalizedConfidence)) {
+  if (confidence == null || !Number.isFinite(normalizedConfidence)) {
     return {
       className: "unknown",
       label: "Chưa xác định",

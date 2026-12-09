@@ -1,14 +1,30 @@
 import { useEffect, useRef, useState } from "react";
-import { findReceiptFrame, getSquareCameraCrop, isSteadyReceipt, RECEIPT_GUIDE_INSET } from "../utils/receiptFrame";
+import { getSquareCameraCrop, inspectReceiptFrame, isSteadyReceipt, RECEIPT_GUIDE_INSET } from "../utils/receiptFrame";
 
 const MAX_CAPTURE_DIMENSION = 2400;
+const SAMPLE_SIZE = 192;
+const FRAME_INTERVAL_MS = 180;
+const STEADY_TIME_MS = 700;
+const MAX_FRAME_GAP_MS = 500;
+const CAMERA_STALL_MS = 6000;
+
+const FRAME_HINTS = {
+  aim: "Đưa trọn hóa đơn vào khung để tự quét.",
+  dark: "Thiếu sáng. Hãy đưa hóa đơn đến chỗ sáng hơn.",
+  inside: "Đưa cả bốn mép hóa đơn vào trong khung.",
+  detail: "Chữ chưa rõ. Đưa hóa đơn lại gần hoặc đổi góc để tránh lóa.",
+  steady: "Giữ yên hóa đơn…",
+};
 
 function cameraError(error) {
   if (error?.name === "NotAllowedError" || error?.name === "SecurityError") {
     return "Hãy cấp quyền camera trong trình duyệt hoặc chọn ảnh có sẵn.";
   }
-  if (error?.name === "NotFoundError") {
+  if (error?.name === "NotFoundError" || error?.name === "DevicesNotFoundError") {
     return "Thiết bị không có camera. Cậu có thể chọn ảnh có sẵn.";
+  }
+  if (error?.name === "NotReadableError" || error?.name === "AbortError") {
+    return "Camera đang bận hoặc bị gián đoạn. Hãy mở lại hoặc chọn ảnh có sẵn.";
   }
   return "Không thể mở camera. Hãy thử lại hoặc chọn ảnh có sẵn.";
 }
@@ -41,7 +57,8 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
   const videoRef = useRef(null);
   const fileRef = useRef(null);
   const onSelectRef = useRef(onSelect);
-  const [hasReceipt, setHasReceipt] = useState(false);
+  const choosingFileRef = useRef(false);
+  const [hint, setHint] = useState("aim");
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState("opening");
   const [error, setError] = useState("");
@@ -55,64 +72,145 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
     let active = true;
     let stream;
     let timer;
-    let previousFrame;
-    let previousVideoSize;
+    let cameraTrack;
+    let anchorFrame;
     let lastAttemptedFrame;
+    let lastMediaTime;
+    let videoSize;
+    let lastFreshTime;
+    let steadySince;
     let steadyFrames = 0;
     let capturing = false;
+    let captureVersion = 0;
     const video = videoRef.current;
+    const fileInput = fileRef.current;
+
+    function resetStability() {
+      anchorFrame = null;
+      steadyFrames = 0;
+    }
 
     function closeStream() {
-      if (timer) window.clearInterval(timer);
-      stream?.getTracks().forEach((track) => track.stop());
-      if (video.srcObject === stream) video.srcObject = null;
+      captureVersion += 1;
+      window.clearInterval(timer);
+      cameraTrack?.removeEventListener("ended", handleTrackEnded);
+      if (stream) {
+        if (video.srcObject === stream) video.srcObject = null;
+        stream.getTracks().forEach((track) => track.stop());
+        stream = null;
+      }
+    }
+
+    function failCamera(message) {
+      closeStream();
+      setIsCapturing(false);
+      setError(message);
+      setStatus("unavailable");
+    }
+
+    function handleTrackEnded() {
+      failCamera("Camera đã ngắt. Hãy mở lại hoặc chọn ảnh có sẵn.");
+    }
+
+    function handleVisibilityChange() {
+      captureVersion += 1;
+      resetStability();
+      lastAttemptedFrame = null;
+      lastFreshTime = performance.now();
+      setHint("aim");
+      if (stream && !document.hidden && video.paused) {
+        video.play().catch(() => {
+          if (active && stream && !document.hidden) handleTrackEnded();
+        });
+      }
+    }
+
+    function resumeAfterFilePicker() {
+      choosingFileRef.current = false;
+      resetStability();
+      lastFreshTime = performance.now();
     }
 
     function watchFrames() {
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d", { willReadFrequently: true });
       if (!context) {
-        setError("Không thể tự quét trên thiết bị này. Hãy chọn ảnh có sẵn.");
+        failCamera("Thiết bị không thể tự quét. Hãy chọn ảnh có sẵn.");
         return;
       }
-
-      const sampleSize = 144;
-      canvas.width = sampleSize;
-      canvas.height = sampleSize;
+      canvas.width = SAMPLE_SIZE;
+      canvas.height = SAMPLE_SIZE;
+      lastFreshTime = performance.now();
 
       timer = window.setInterval(async () => {
-        if (!active || capturing || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
-        const videoSize = `${video.videoWidth}x${video.videoHeight}`;
-        if (previousVideoSize !== videoSize) {
-          previousVideoSize = videoSize;
-          previousFrame = null;
+        if (!active || !stream || capturing) return;
+        const now = performance.now();
+        if (document.hidden || choosingFileRef.current) {
+          resetStability();
+          lastFreshTime = now;
+          return;
+        }
+        if (cameraTrack?.muted || video.readyState < 2 || !video.videoWidth ||
+            !video.videoHeight || video.currentTime === lastMediaTime) {
+          if (now - lastFreshTime > CAMERA_STALL_MS) {
+            failCamera("Camera không gửi hình ảnh. Hãy mở lại hoặc chọn ảnh có sẵn.");
+          }
+          return;
+        }
+
+        const nextVideoSize = `${video.videoWidth}x${video.videoHeight}`;
+        if (now - lastFreshTime > MAX_FRAME_GAP_MS || nextVideoSize !== videoSize) {
+          resetStability();
           lastAttemptedFrame = null;
+          videoSize = nextVideoSize;
+        }
+        lastFreshTime = now;
+        lastMediaTime = video.currentTime;
+
+        const crop = getSquareCameraCrop(video.videoWidth, video.videoHeight);
+        let inspection;
+        try {
+          context.drawImage(video, crop.x, crop.y, crop.size, crop.size, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+          inspection = inspectReceiptFrame(context.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE));
+        } catch {
+          failCamera("Không thể đọc hình ảnh từ camera. Hãy mở lại hoặc chọn ảnh có sẵn.");
+          return;
+        }
+        setStatus("ready");
+        setHint(inspection.hint);
+        const { frame } = inspection;
+        if (!frame) {
+          resetStability();
+          lastAttemptedFrame = null;
+          return;
+        }
+        if (!isSteadyReceipt(anchorFrame, frame)) {
+          anchorFrame = frame;
+          steadySince = now;
           steadyFrames = 0;
         }
-        const crop = getSquareCameraCrop(video.videoWidth, video.videoHeight);
-        context.drawImage(video, crop.x, crop.y, crop.size, crop.size, 0, 0, sampleSize, sampleSize);
-        const frame = findReceiptFrame(context.getImageData(0, 0, sampleSize, sampleSize));
-        steadyFrames = frame ? (isSteadyReceipt(previousFrame, frame) ? steadyFrames + 1 : 1) : 0;
-        previousFrame = frame;
-        setHasReceipt(Boolean(frame));
-        if (!frame) lastAttemptedFrame = null;
-        if (steadyFrames < 5 || isSteadyReceipt(lastAttemptedFrame, frame)) return;
-        lastAttemptedFrame = frame;
+        steadyFrames += 1;
+        if (steadyFrames < 5 || now - steadySince < STEADY_TIME_MS ||
+            isSteadyReceipt(lastAttemptedFrame, frame)) return;
 
+        const version = captureVersion;
         capturing = true;
         setIsCapturing(true);
         setError("");
         try {
           const file = await captureFrame(video, crop, frame);
-          if (active) onSelectRef.current(file);
+          if (active && version === captureVersion && !document.hidden) {
+            lastAttemptedFrame = frame;
+            if (onSelectRef.current(file) !== false) closeStream();
+          }
         } catch (error) {
-          if (active) setError(error.message);
+          if (active && version === captureVersion) failCamera(error.message);
         } finally {
           if (active) setIsCapturing(false);
-          steadyFrames = 0;
+          resetStability();
           capturing = false;
         }
-      }, 180);
+      }, FRAME_INTERVAL_MS);
     }
 
     async function openCamera() {
@@ -121,9 +219,7 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
       if (!active) return;
 
       try {
-        if (!navigator.mediaDevices?.getUserMedia) {
-          throw new Error("Camera unavailable");
-        }
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera unavailable");
         stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
           video: {
@@ -137,30 +233,25 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
           return;
         }
 
+        cameraTrack = stream.getVideoTracks()[0];
+        cameraTrack?.addEventListener("ended", handleTrackEnded, { once: true });
         video.srcObject = stream;
-        stream.getVideoTracks()[0]?.addEventListener("ended", () => {
-          if (!active) return;
-          closeStream();
-          setError("Camera đã ngắt. Hãy thử lại hoặc chọn ảnh có sẵn.");
-          setStatus("unavailable");
-        }, { once: true });
-        await video.play();
-        if (active) {
-          setStatus("ready");
-          watchFrames();
-        }
+        watchFrames();
+        if (stream) await video.play();
       } catch (error) {
-        closeStream();
-        if (active) {
-          setError(cameraError(error));
-          setStatus("unavailable");
-        }
+        if (active && (stream || !cameraTrack)) failCamera(cameraError(error));
       }
     }
 
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    fileInput.addEventListener("cancel", resumeAfterFilePicker);
+    fileInput.addEventListener("change", resumeAfterFilePicker);
     openCamera();
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      fileInput.removeEventListener("cancel", resumeAfterFilePicker);
+      fileInput.removeEventListener("change", resumeAfterFilePicker);
       closeStream();
     };
   }, [attempt]);
@@ -170,7 +261,7 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
       <div className={status === "ready" ? "receipt-camera-view is-ready" : "receipt-camera-view"}>
         <div className="receipt-camera-frame">
           <video ref={videoRef} autoPlay muted playsInline aria-label="Hình ảnh trực tiếp từ camera" />
-          {status === "ready" && <div className={hasReceipt ? "receipt-camera-guide is-detected" : "receipt-camera-guide"}
+          {status === "ready" && <div className={hint === "steady" ? "receipt-camera-guide is-detected" : "receipt-camera-guide"}
             style={{ inset: `${RECEIPT_GUIDE_INSET * 100}%` }} aria-hidden="true" />}
         </div>
         {status === "opening" && <p role="status">Đang mở camera…</p>}
@@ -178,7 +269,7 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
       </div>
       {status === "ready" && (
         <p className="receipt-camera-hint" role="status">
-          {isCapturing ? "Đang quét hóa đơn…" : hasReceipt ? "Giữ yên hóa đơn…" : "Đưa trọn hóa đơn vào khung để tự quét."}
+          {isCapturing ? "Đang quét hóa đơn…" : FRAME_HINTS[hint]}
         </p>
       )}
       {(fileError || error) && <p className="field-error" role="alert">{fileError || error}</p>}
@@ -192,12 +283,16 @@ export default function ReceiptCamera({ accept, fileError, onSelect }) {
         {status === "unavailable" && (
           <button className="secondary-button" type="button" onClick={() => {
             setError("");
+            setHint("aim");
             setStatus("opening");
             setAttempt((value) => value + 1);
           }}>Mở lại camera</button>
         )}
         <button className="secondary-button" type="button" disabled={isCapturing}
-          onClick={() => fileRef.current?.click()}>Chọn ảnh có sẵn</button>
+          onClick={() => {
+            choosingFileRef.current = true;
+            fileRef.current.click();
+          }}>Chọn ảnh có sẵn</button>
       </div>
     </div>
   );
