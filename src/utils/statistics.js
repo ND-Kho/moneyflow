@@ -1,3 +1,4 @@
+import { categoryKey, cleanCategory } from "./categories";
 import { getRecentMonthKeys, getTodayKey, isValidDate } from "./dates";
 import { getTransactionTotals } from "./finance";
 
@@ -91,8 +92,8 @@ export function buildCategoryTotals(transactions, reportType) {
   const categories = new Map();
   for (const { type, category, amount } of transactions) {
     if (type !== reportType) continue;
-    const name = category?.trim().normalize("NFC") || "Khác";
-    const key = name.toLocaleLowerCase("vi-VN");
+    const name = cleanCategory(category) || "Khác";
+    const key = categoryKey(name);
     const row = categories.get(key) ?? { name, value: 0, count: 0 };
     row.value += Number(amount) || 0;
     row.count += 1;

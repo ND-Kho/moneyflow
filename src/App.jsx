@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import JournalOverview from "./components/JournalOverview";
 import AccountMenu from "./components/AccountMenu";
+import ReleaseNotesMenu from "./components/ReleaseNotesMenu";
 import "./App.css";
 
 import { supabase } from "./lib/supabase";
@@ -12,6 +13,12 @@ import TransactionForm from "./components/TransactionForm";
 import TransactionFilters from "./components/TransactionFilters";
 import TransactionTable from "./components/TransactionTable";
 import Brand from "./components/Brand";
+import CategoryBudgets from "./components/CategoryBudgets";
+import RecurringManager from "./components/RecurringManager";
+import { useCategoryBudgets, useRecurringRules } from "./lib/useMoneyFlowPlanning";
+import { checkReceiptDuplicates } from "./lib/receiptDuplicates";
+import { categoryKey } from "./utils/categories";
+import { buildCategoryBudgetRows, isReminderDue } from "./utils/planning";
 
 import {
   formatCurrency,
@@ -31,9 +38,15 @@ import {
   isValidTransaction,
 } from "./utils/transactions";
 
-const sectionTitles = { overview: "Tổng quan", transactions: "Giao dịch", statistics: "Thống kê", budget: "Ngân sách" };
+const sectionTitles = { overview: "Tổng quan", transactions: "Giao dịch", statistics: "Thống kê", budget: "Ngân sách", recurring: "Khoản định kỳ" };
+const releaseFeatureHeadings = {
+  budget: "category-budgets-title",
+  statistics: "month-review-title",
+  recurring: "recurring-title",
+};
 const RECEIPTS_BUCKET = "receipts";
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
+const TRANSACTION_PAGE_SIZE = 500;
 const ALLOWED_RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 function isValidReceiptFile(file) {
@@ -298,6 +311,7 @@ function App() {
 function Dashboard({ user, sessionSignal }) {
   const userId = user.id;
   const monthVersion = useRef(0);
+  const changesDuringTransactionLoad = useRef(null);
   const [notice, setNotice] = useState(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
 
@@ -313,6 +327,7 @@ function Dashboard({ user, sessionSignal }) {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [formMode, setFormMode] = useState("manual");
   const [repeatDraft, setRepeatDraft] = useState(null);
+  const [recurringRule, setRecurringRule] = useState(null);
   const [editingTransaction, setEditingTransaction] = useState(null);
   
   const [searchTerm, setSearchTerm] = useState("");
@@ -330,6 +345,9 @@ const [budgetInput, setBudgetInput] = useState("");
 const [isBudgetSetupRequired, setIsBudgetSetupRequired] = useState(false);
 
 const [activeSection, setActiveSection] = useState("overview");
+const categoryBudgets = useCategoryBudgets(userId, selectedMonth, sessionSignal);
+const recurring = useRecurringRules(userId, sessionSignal);
+const dueReminderCount = recurring.rules.filter((rule) => isReminderDue(rule)).length;
 
 function handleSidebarNavigate(sectionId) {
   setActiveSection(sectionId);
@@ -339,14 +357,35 @@ function handleSidebarNavigate(sectionId) {
 
 useEffect(() => {
   const controller = new AbortController();
+  const pendingChanges = new Map();
+  changesDuringTransactionLoad.current = pendingChanges;
   async function loadTransactions() {
-    const { data, error } = await supabase.from("transactions").select("*")
-      .eq("user_id", userId).order("transaction_date", { ascending: false })
-      .abortSignal(controller.signal);
-    if (controller.signal.aborted || sessionSignal.aborted) return;
-    if (error) showError("Lỗi kết nối máy chủ, không thể tải giao dịch.");
-    else setTransactions(data.map(item => ({ ...item, date: item.transaction_date })));
-    setIsTransactionsLoading(false);
+    const rows = new Map();
+    for (let offset = 0; !controller.signal.aborted; offset += TRANSACTION_PAGE_SIZE) {
+      const { data, error } = await supabase.from("transactions").select("*")
+        .eq("user_id", userId)
+        .order("transaction_date", { ascending: false }).order("id", { ascending: false })
+        .range(offset, offset + TRANSACTION_PAGE_SIZE - 1).abortSignal(controller.signal);
+
+      if (controller.signal.aborted || sessionSignal.aborted) return;
+      if (error) {
+        changesDuringTransactionLoad.current = null;
+        showError("Lỗi kết nối máy chủ, không thể tải giao dịch.");
+        setIsTransactionsLoading(false);
+        return;
+      }
+      for (const item of data) rows.set(item.id, { ...item, date: item.transaction_date });
+      if (data.length < TRANSACTION_PAGE_SIZE) {
+        for (const [id, change] of pendingChanges) {
+          if (change) rows.set(id, change);
+          else rows.delete(id);
+        }
+        changesDuringTransactionLoad.current = null;
+        setTransactions([...rows.values()]);
+        setIsTransactionsLoading(false);
+        return;
+      }
+    }
   }
   async function checkInitialBudget() {
     const { data, error } = await supabase.from("monthly_budgets").select("id")
@@ -356,7 +395,10 @@ useEffect(() => {
   }
   loadTransactions();
   checkInitialBudget();
-  return () => controller.abort();
+  return () => {
+    controller.abort();
+    changesDuringTransactionLoad.current = null;
+  };
 }, [userId, sessionSignal]);
 
 function changeMonth(month) {
@@ -465,6 +507,8 @@ const selectedMonthBudgetPercent =
     ? Math.round((selectedMonthExpense / monthlyBudgetLimit) * 100)
     : 0;
 const budgetStatus = getBudgetStatus(selectedMonthBudgetPercent);
+const categoryBudgetRows = buildCategoryBudgetRows(categoryBudgets.rows, selectedMonthTransactions);
+const categoryWarningCount = categoryBudgetRows.filter(({ status }) => status !== "safe").length;
 
 const categories = useMemo(
   () =>
@@ -491,17 +535,47 @@ const filteredTransactions = useMemo(
 function startTransaction(mode, item = null) {
   setEditingTransaction(null);
   setFormMode(mode);
+  setRecurringRule(mode === "recurring" ? item : null);
   setRepeatDraft(item && {
-    type: item.type, title: item.title, category: item.category, amount: String(item.amount),
+    type: item.type, title: item.title, category: item.category, amount: String(item.amount ?? ""),
   });
   setIsFormOpen(true);
+}
+
+function openReleaseFeature(feature) {
+  if (feature === "scan") {
+    startTransaction("scan");
+    return;
+  }
+
+  handleSidebarNavigate(feature);
+  requestAnimationFrame(() => document.getElementById(releaseFeatureHeadings[feature])?.focus());
 }
 
 function closeForm() {
   setFormMode("manual");
   setRepeatDraft(null);
+  setRecurringRule(null);
   setIsFormOpen(false);
   setEditingTransaction(null);
+}
+
+function updateTransactionList(id, row) {
+  if (sessionSignal.aborted) return;
+  const mapped = row ? { ...row, date: row.transaction_date } : null;
+  changesDuringTransactionLoad.current?.set(id, mapped);
+  setTransactions((current) => {
+    const remaining = current.filter((item) => item.id !== id);
+    return mapped ? [mapped, ...remaining] : remaining;
+  });
+}
+
+async function handleResolveReminder(rule, action, existingId) {
+  if (sessionSignal.aborted) return;
+  const fields = action === "link" ? { p_existing_id: existingId } : {};
+  const saved = await recurring.resolve(rule, action, fields);
+  if (saved) updateTransactionList(saved.id, saved);
+  if (!sessionSignal.aborted) showSuccess(action === "link" ? "Đã liên kết giao dịch đã lưu." : "Đã bỏ qua kỳ này.");
 }
 
 async function handleSaveTransaction(transaction) {
@@ -520,7 +594,20 @@ async function handleSaveTransaction(transaction) {
     return false;
   }
 
-  if (editingTransaction) {
+  if (recurringRule) {
+    try {
+      const saved = await recurring.resolve(recurringRule, "save", {
+        p_title: transaction.title, p_amount: transaction.amount, p_category: transaction.category,
+        p_type: transaction.type, p_date: transaction.date, p_note: transaction.note, p_icon: transaction.icon,
+      });
+      updateTransactionList(saved.id, saved);
+    } catch (error) {
+      if (!sessionSignal.aborted) showError(error.code === "P0001"
+        ? "Kỳ này đã thay đổi. Hãy đóng biểu mẫu và mở lại lịch định kỳ."
+        : "Không thể ghi nhận khoản định kỳ. Vui lòng thử lại.");
+      return false;
+    }
+  } else if (editingTransaction) {
     let uploadedReceiptPath = null;
 
     if (transaction.receiptFile) {
@@ -553,6 +640,9 @@ async function handleSaveTransaction(transaction) {
         type: transaction.type,
         icon: transaction.icon || "💳",
         receipt_path: nextReceiptPath,
+        receipt_sha256: uploadedReceiptPath
+          ? transaction.receiptFingerprint ?? null
+          : transaction.removeReceipt ? null : editingTransaction.receipt_sha256 ?? null,
         receipt_ocr_confidence:
           transaction.receiptOcrConfidence ?? null,
         receipt_ocr_processed_at:
@@ -577,18 +667,7 @@ async function handleSaveTransaction(transaction) {
       await removeReceipt(editingTransaction.receipt_path);
     }
 
-    const mappedTransaction = {
-      ...data,
-      date: data.transaction_date,
-    };
-
-    setTransactions((currentTransactions) =>
-      currentTransactions.map((currentTransaction) =>
-        currentTransaction.id === editingTransaction.id
-          ? mappedTransaction
-          : currentTransaction
-      )
-    );
+    updateTransactionList(data.id, data);
   } else {
     const newTransaction = {
       user_id: user.id,
@@ -632,7 +711,7 @@ async function handleSaveTransaction(transaction) {
         const { data: transactionWithReceipt, error: receiptUpdateError } =
           await supabase
             .from("transactions")
-            .update({ receipt_path: uploadedReceiptPath })
+            .update({ receipt_path: uploadedReceiptPath, receipt_sha256: transaction.receiptFingerprint ?? null })
             .eq("id", data.id)
             .eq("user_id", user.id)
             .select()
@@ -656,15 +735,7 @@ async function handleSaveTransaction(transaction) {
       }
     }
 
-    const mappedTransaction = {
-      ...savedTransaction,
-      date: savedTransaction.transaction_date,
-    };
-
-    setTransactions((currentTransactions) => [
-      mappedTransaction,
-      ...currentTransactions,
-    ]);
+    updateTransactionList(savedTransaction.id, savedTransaction);
   }
 
   if (sessionSignal.aborted) return false;
@@ -684,12 +755,27 @@ async function handleSaveTransaction(transaction) {
   closeForm();
   showSuccess(wasEditing ? "Đã cập nhật giao dịch." : "Đã lưu giao dịch.");
 
-  if (
-    version === monthVersion.current && monthlyBudgetLimit > 0 &&
-    expenseBeforeSave < monthlyBudgetLimit &&
-    expenseAfterSave >= monthlyBudgetLimit
-  ) {
-    showError("Đã lưu giao dịch. Chi tiêu đã chạm hoặc vượt ngân sách tháng.");
+  if (version === monthVersion.current) {
+    const warnings = [];
+    if (monthlyBudgetLimit > 0 && expenseBeforeSave < monthlyBudgetLimit && expenseAfterSave >= monthlyBudgetLimit) {
+      warnings.push("Chi tiêu đã chạm hoặc vượt ngân sách tháng.");
+    }
+
+    const categoryBudget = categoryBudgetRows.find(({ category_key }) => category_key === categoryKey(transaction.category));
+    if (categoryBudget && transaction.type === "expense" && getMonthKey(transaction.date) === selectedMonth) {
+      const previousExpense = editingTransaction?.type === "expense" &&
+        getMonthKey(editingTransaction.date) === selectedMonth &&
+        categoryKey(editingTransaction.category) === categoryBudget.category_key
+        ? Number(editingTransaction.amount) : 0;
+      const before = categoryBudget.used / categoryBudget.limit;
+      const after = (categoryBudget.used - previousExpense + transaction.amount) / categoryBudget.limit;
+      if (before < 1 && after >= 1) {
+        warnings.push(`${categoryBudget.category} đã chạm hoặc vượt giới hạn.`);
+      } else if (before < 0.8 && after >= 0.8) {
+        warnings.push(`${categoryBudget.category} đã dùng ít nhất 80% giới hạn.`);
+      }
+    }
+    if (warnings.length) showError(`Đã lưu giao dịch. ${warnings.join(" ")}`);
   }
   return true;
 }
@@ -697,6 +783,7 @@ async function handleSaveTransaction(transaction) {
 function handleEditTransaction(transaction) {
   setFormMode("manual");
   setRepeatDraft(null);
+  setRecurringRule(null);
   setEditingTransaction(transaction);
   setIsFormOpen(true);
 }
@@ -722,11 +809,7 @@ async function handleDeleteTransaction(id) {
 
   await removeReceipt(transactionToDelete?.receipt_path);
 
-  setTransactions((currentTransactions) =>
-    currentTransactions.filter(
-      (transaction) => transaction.id !== id
-    )
-  );
+  updateTransactionList(id, null);
   if (sessionSignal.aborted) return;
   showSuccess("Đã xóa giao dịch khỏi đám mây.");
 }
@@ -843,9 +926,12 @@ async function handleSaveBudget() {
         <header className="journal-head">
           <Brand className="journal-mobile-brand" subtitle="" />
           <h1 className="journal-page-title">{sectionTitles[activeSection]}</h1>
-          <AccountMenu email={user.email} onLogout={handleLogout} isSigningOut={isSigningOut} />
+          <div className="journal-header-actions">
+            <ReleaseNotesMenu userId={userId} onOpenFeature={openReleaseFeature} />
+            <AccountMenu email={user.email} onLogout={handleLogout} isSigningOut={isSigningOut} />
+          </div>
         </header>
-        {activeSection !== "statistics" && (
+        {activeSection !== "statistics" && activeSection !== "recurring" && (
           <div className="journal-toolbar">
             <select className="month-button" aria-label="Chọn tháng tổng quan" value={selectedMonth}
               onChange={(event) => changeMonth(event.target.value)}>
@@ -864,6 +950,7 @@ async function handleSaveBudget() {
           </div>
         )}
         {activeSection === "overview" && (
+          <>
           <JournalOverview transactions={selectedMonthTransactions} expense={selectedMonthExpense}
             income={selectedMonthIncome} balance={selectedMonthBalance}
             limit={monthlyBudgetLimit} percent={selectedMonthBudgetPercent}
@@ -872,12 +959,30 @@ async function handleSaveBudget() {
             onManual={() => startTransaction("manual")}
             onRepeat={(item) => startTransaction("repeat", item)}
             onShowAll={() => handleSidebarNavigate("transactions")} />
+          <section className="panel plan-panel" aria-label="Kế hoạch thu chi">
+            <div className="plan-actions">
+              <button type="button" className="secondary-button" onClick={() => handleSidebarNavigate("recurring")}>
+                Khoản định kỳ{dueReminderCount > 0 && ` · ${dueReminderCount} đến hạn`}
+              </button>
+              {categoryWarningCount > 0 && !isTransactionsLoading && (
+                <button type="button" className="journal-link plan-warning" onClick={() => handleSidebarNavigate("budget")}>
+                  {categoryWarningCount} danh mục đã dùng từ 80% giới hạn
+                </button>
+              )}
+            </div>
+          </section>
+          </>
+        )}
+        {activeSection === "recurring" && (
+          <RecurringManager recurring={recurring} transactions={transactions}
+            onRecord={(rule) => startTransaction("recurring", rule)} onResolve={handleResolveReminder} />
         )}
         {activeSection === "statistics" && (
           <Statistics transactions={transactions} months={availableMonths}
             month={selectedMonth} onMonthChange={changeMonth} isLoading={isTransactionsLoading} />
         )}
         {activeSection === "budget" && (
+          <>
           <article id="budget" className="panel budget-panel">
             {isBudgetLoading && <div className="budget-loading-overlay" aria-label="Đang tải ngân sách">
               <div className="skeleton-block"></div>
@@ -942,6 +1047,9 @@ async function handleSaveBudget() {
 </p>}
             </div>
           </article>
+          <CategoryBudgets key={selectedMonth} month={selectedMonth} budgets={categoryBudgets} rows={categoryBudgetRows}
+            transactions={transactions} transactionsLoading={isTransactionsLoading} />
+          </>
         )}
         {activeSection === "transactions" && <section id="transactions">
   <TransactionFilters
@@ -981,6 +1089,9 @@ async function handleSaveBudget() {
     initialTransaction={editingTransaction}
     onClose={closeForm}
     onSubmit={handleSaveTransaction}
+    onReceiptCheck={(transaction, ocr) => checkReceiptDuplicates({
+      transaction, ocr, userId, editingId: editingTransaction?.id, signal: sessionSignal,
+    })}
   />
 )}
 
